@@ -4227,7 +4227,7 @@ if (typeof G._swapResetWeights === 'function') {
 {
   const _saveFn = String(G.saveLog || '');
   check('saveLog only remembers a weight from a set that was actually logged',
-    _saveFn.includes('if(kg>0&&reps>0)lastKg=kg'));
+    _saveFn.includes('if(kg>0&&reps>0&&!(_isDrop&&i>0))lastKg=kg'));
   check('saveLog never stores a bodyweight card\'s prefill as a template weight',
     /_bwCard/.test(_saveFn) && _saveFn.includes('lastKg!==null&&!_bwCard'));
   // Was "isBWExName(ex.name))&&!_isWPU" — the closing paren belonged to the ex.kg===0
@@ -8598,6 +8598,76 @@ check('…regular, wide, diamond and archer push-ups keep 64%',
   check('it needs a barbell (an EZ bar) at home or in the gym', G._canDoAtHome(n, ['barbell']) && !G._canDoAtHome(n, ['dumbbells']));
 }
 
+// ── "I'm in a hurry": drop sets ─────────────────────────────────────────────
+// Henrik, 2026-12-12: "the I am in a hurry feature needs a drop set alternative to cutting exercises and sets", then "it should
+// do a whole exercise to a drop set exercise, no need to change between sets, that is too confusing", then "yes, build it".
+{
+  console.log('\n── Hurry drop sets ───────');
+  const mkCol = (r, kg) => { const inp = { value: r }, ki = { value: kg }, lbl = { textContent: 'S1' };
+    return { _inp: inp, _kg: ki, firstElementChild: lbl, querySelector: sel => (sel.includes('reps') ? inp : sel.includes('kg') ? ki : null) }; };
+  const dCard = (name, n, kg, load) => {
+    const sr = { children: Array.from({ length: n }, () => mkCol('', kg)), removeChild(c) { const i = sr.children.indexOf(c); if (i >= 0) sr.children.splice(i, 1); } };
+    return { dataset: { tplName: name, load: load || 'kg' }, classList: { add() {}, remove() {} }, _sr: sr,
+      querySelector(sel) { return sel === '.sets-row' ? sr : null; }, querySelectorAll(sel) { return sel.includes('reps') ? sr.children.map(c => c._inp) : []; } };
+  };
+  const _prevAdd = sandbox.addSetToCard, _gid = G.document.getElementById;
+  sandbox.addSetToCard = card => { const ch = card._sr.children, last = ch[ch.length - 1]; ch.push(mkCol('', last ? last._kg.value : '')); };
+  const mk = () => [dCard('Squat', 5, '100'), dCard('Leg Press', 4, '150'), dCard('Leg Curl', 3, '40'), dCard('Calf Raise', 3, '60'), dCard('Plank', 3, '', 'bw')];
+  let cards = mk();
+  const els = { 'log-edit-id': { value: '' }, 'log-hurry': { innerHTML: '' }, 'log-progress': { textContent: '' }, 'hurry-label': { textContent: '' }, 'hurry-off': { textContent: '' },
+    'structured-log': { dataset: { logDay: '3' }, querySelectorAll: sel => (/not\(\[data-custom/.test(sel) ? cards.filter(c => !c.dataset.custom) : (sel === '.ex-card' ? cards : [])) } };
+  G.document.getElementById = id => els[id] || _gid.call(G.document, id);
+  const rows = () => cards.map(c => c._sr.children.length).join();
+  const labels = c => c._sr.children.map(x => x.firstElementChild.textContent).join(',');
+  const kgs = c => c._sr.children.map(x => x._kg.value).join(',');
+  const drops = () => cards.filter(c => c.dataset.hurryDrop).map(c => c.dataset.tplName).join();
+
+  // The plan, pure.
+  const it = [5, 4, 3, 3, 3].map((f, i) => ({ full: f, done: 0, canDrop: i < 4 }));
+  const p1 = G._hurryDropPlan(it, 1), pAll = G._hurryDropPlan(it, 9);
+  check('drop plan: one drop set turns the last exercise that can be one into it, counted as one set', p1.drop.join() === 'false,false,false,true,false' && p1.kept === 16 && p1.total === 18 && p1.pct === 90);
+  check('…a bodyweight exercise is never a drop set, and the slider stops at the ones that can be', pAll.max === 4 && pAll.n === 4 && !pAll.drop[4] && pAll.kept === 7 && pAll.pct === 45);
+  check('…none turned is the full day at 100%', G._hurryDropPlan(it, 0).pct === 100 && G._hurryDropPlan(it, 0).kept === 18);
+  check('…an exercise already started is never turned', G._hurryDropPlan([{ full: 3, done: 1, canDrop: false }, { full: 3, done: 0, canDrop: true }], 2).drop.join() === 'false,true');
+  check('drop weights: each about 25% lighter, on the 2.5 kg step', G._dropKgs('80').join() === '80,60,45' && G._dropKgs('20').join() === '20,15,12.5' && G._dropKgs('', 2.5).join() === ',,');
+  check('…on the 5 lb step in pounds', G._dropKgs('100', 5).join() === '100,75,55');
+
+  // On the form.
+  vm.runInContext("_hurryPct=100;_hurryOpen=false;_hurryMode='cut';_hurryDrops=0", sandbox);
+  G._hurryRender(); G.hurryToggle();
+  check('the hurry panel opens with a Cut sets | Drop sets switch, on Cut sets', /<button[^>]*class="hurry-mode on"[^>]*aria-pressed="true"[^>]*onclick="hurryMode\('cut'\)">Cut sets<\/button>/.test(els['log-hurry'].innerHTML) && /onclick="hurryMode\('drop'\)">Drop sets<\/button>/.test(els['log-hurry'].innerHTML));
+  G.hurryMode('drop');
+  const h = els['log-hurry'].innerHTML;
+  check('Drop sets starts at the full day, slider on the right', /hurryMode\('drop'\)">Drop sets/.test(h) && /class="hurry-mode on"[^>]*onclick="hurryMode\('drop'\)"/.test(h) && /100% · 0 of 5 exercises as drop sets/.test(h) && /<input type="range"[^>]*max="4"[^>]*value="4"[^>]*oninput="hurryDropSlide\(this.value\)"/.test(h) && rows() === '5,4,3,3,3', h.slice(0, 300));
+  G.hurryDropSlide('3');
+  const calf = cards[3];
+  check('one step left turns the last exercise into a drop set: Top, Drop 1, Drop 2', drops() === 'Calf Raise' && labels(calf) === 'Top,Drop 1,Drop 2' && kgs(calf) === '60,45,35' && rows() === '5,4,3,3,3', labels(calf) + ' ' + kgs(calf));
+  check('…and the panel says so', els['hurry-label'].textContent === '90% · 1 of 5 exercises as drop sets' && /^Drop sets today: Calf Raise\. Each one is a top set to failure, then two drops about 25% lighter, each to failure\.$/.test(els['hurry-off'].textContent), els['hurry-label'].textContent);
+  G.hurryDropSlide('0');
+  check('all the way left: every loaded exercise is one drop set, the bodyweight one stays', drops() === 'Squat,Leg Press,Leg Curl,Calf Raise' && rows() === '3,3,3,3,3' && labels(cards[0]) === 'Top,Drop 1,Drop 2' && kgs(cards[1]) === '150,112.5,85' && !cards[4].dataset.hurryDrop && labels(cards[4]) === 'S1,S2,S3', rows() + ' ' + kgs(cards[1]));
+  G.hurryDropSlide('4');
+  check('back to the right: every exercise has its own sets, labels and weight again', drops() === '' && rows() === '5,4,3,3,3' && labels(cards[0]) === 'S1,S2,S3,S4,S5' && kgs(cards[1]) === '150,150,150,150' && cards.every(c => !c.dataset.hurryFull), rows() + ' ' + kgs(cards[1]));
+  G.hurryDropSlide('2'); G.hurryMode('cut');
+  check('switching to Cut sets puts the day back in full', drops() === '' && rows() === '5,4,3,3,3' && vm.runInContext('_hurryMode', sandbox) === 'cut');
+  G.hurryMode('drop'); G.hurryDropSlide('3'); G.hurryToggle();
+  check('"Back to the full day" ends drop sets too', drops() === '' && rows() === '5,4,3,3,3' && vm.runInContext('_hurryMode+_hurryDrops', sandbox) === 'cut0');
+  cards = mk(); cards[3]._sr.children[0]._inp.value = '10';
+  G.hurryMode('drop'); G.hurryDropSlide('2');
+  check('an exercise with reps typed is never turned; the one before it is', drops() === 'Leg Curl' && rows() === '5,4,3,3,3' && /max="3"/.test(els['log-hurry'].innerHTML));
+  G.hurryToggle();
+
+  // Draft, save, History.
+  check('the draft keeps drop sets and brings them back', /if\(_hurryMode==='drop'\)\{d\.hurryMode='drop';d\.hurryDrops=_hurryDrops;\}/.test(String(G.saveDraft)) && /if\(d\.hurryMode==='drop'\)\{_hurryMode='drop';_hurryDrops=parseInt\(d\.hurryDrops\)\|\|0;\}/.test(String(G.restoreDraft)));
+  check('a drop-set exercise is saved with drop:true, and its top set is the weight remembered for next time', /\.\.\.\(_isDrop\?\{drop:true\}:\{\}\)/.test(String(G.saveLog)) && String(G.saveLog).includes('if(kg>0&&reps>0&&!(_isDrop&&i>0))lastKg=kg'));
+  const det = { innerHTML: '' }, ttl = { textContent: '' }; els.logDetailContent = det; els.logDetailTitle = ttl;
+  const _om = sandbox.openModal, _keep = G.logs; sandbox.openModal = () => {};
+  G.logs = [{ id: 91, date: '2026-12-12', day: 3, exercises: [{ name: 'Curl', drop: true, sets: [{ kg: 20, reps: 9 }, { kg: 15, reps: 7 }, { kg: 10, reps: 8 }] }, { name: 'Row', sets: [{ kg: 60, reps: 8 }] }] }];
+  G.showLogDetail(91);
+  check('History shows a drop set as "Drop set" with Top, Drop 1, Drop 2', det.innerHTML.includes('Curl — Drop set') && det.innerHTML.includes('>Top<') && det.innerHTML.includes('>Drop 2<') && det.innerHTML.includes('>Row<') && det.innerHTML.includes('>S1<'));
+  check('the drop-set card and the switch are readable', /\.ex-card\[data-hurry-drop\] \.exc-rx::before\{content:'DROP SET · each row to failure';font-size:15px;font-weight:700;color:var\(--accent\)/.test(html) && /\.hurry-mode\{[^}]*font-size:16px/.test(html));
+  sandbox.openModal = _om; G.logs = _keep; sandbox.addSetToCard = _prevAdd; G.document.getElementById = _gid;
+}
+
 // ── Session names: AI sessions and History edits ─────────────────────────────
 // Henrik, 2026-12-11: "Replacing one days training with an AI override still keeps the name, now I have a LegsA in history
 // with triceps and chest exercises. AI programs should be named AI Custom <insert generated cool name>. Edit history should
@@ -8630,6 +8700,16 @@ check('…regular, wide, diamond and archer push-ups keep 64%',
   check('the name box is in the Log form, hidden until a History session is edited', /<input type="text" id="log-session-name"[^>]*maxlength="80" hidden>/.test(html));
   check('saveLog stores the name and hides the box again', /_sessionNameForSave\(!!editId,_nmEl&&_nmEl\.value,_oo,getDayLabel\(day\)\)/.test(String(G.saveLog)) && /_nmEl\.hidden=true/.test(String(G.saveLog)));
   G.logs = _keepLogs; delete _idStore['history-list']; delete _idStore['log-session-name'];
+}
+
+// ── Saving a History edit returns to History ─────────────────────────────────
+// Henrik, 2026-12-12: "After I hit Save I am taken to Log training tab, I want to just see the list of sessions in history instead".
+{
+  console.log('\n── Save from History edit ───────');
+  check('saving an edited History session goes to the History list', G._pageAfterSave(1765400000000) === 'history');
+  check('saving a new session stays on Log', G._pageAfterSave(null) === null);
+  check('saveLog opens the page _pageAfterSave names, after the saved alert', /alert\('Workout saved! 💪'\+volMsg\);var _after=_pageAfterSave\(editId\);if\(_after\)showPage\(_after\);/.test(String(G.saveLog)));
+  check('History is a page under Profile, so showPage lands there', /profile:\['profile','progress','history'\]/.test(html));
 }
 
 // ── Cable Skull Crusher ──────────────────────────────────────────────────────
@@ -8866,7 +8946,7 @@ console.log('\n── Edit opens the session that was logged ──────�
     check('hurry: the button shares the date\'s row, above the exercises (Henrik, 2026-11-18: day, date and hurry "take half a page")',
       /<input type="date" id="log-date"[^>]*>\s*<div id="log-hurry"><\/div>\s*<\/div>\s*<div id="structured-log">/.test(html) && /#log-hurry\{flex:1 1 0;min-width:0;\}/.test(html));
     check('…and the open panel takes the full width under them', /#log-hurry:has\(\.hurry-panel\)\{flex:1 1 100%;\}/.test(html));
-    check('…a fresh form starts at the full day and then takes the draft\'s share', pf.includes('_hurryPct=100;_hurryOpen=false;restoreDraft(day);_hurryRender();'));
+    check('…a fresh form starts at the full day and then takes the draft\'s share', pf.includes("_hurryPct=100;_hurryOpen=false;_hurryMode='cut';_hurryDrops=0;restoreDraft(day);_hurryRender();"));
     check('…the draft carries the share and gives it back', String(G.saveDraft).includes('if(_hurryPct<100)d.hurry=_hurryPct;') && String(G.restoreDraft).includes('if(d.hurry)_hurryPct=_hurryClamp(d.hurry);'));
     check('…the saved log is stamped hurry_pct, and an edit keeps the stamp it had', sl.includes('else if(_hurryPct<100)_timing.hurry_pct=_hurryPct;') && sl.includes('if(_oh&&_oh.hurry_pct)_timing.hurry_pct=_oh.hurry_pct;'));
     check('WHATS_NEW announces it, and that sets go first', G.WHATS_NEW.some(e => /in a hurry/.test(e.title) && /50% and 100%/.test(e.text)) && G.WHATS_NEW.some(e => /sets first/.test(e.title) && /only then/.test(e.text)));
