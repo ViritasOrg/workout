@@ -8598,6 +8598,40 @@ check('…regular, wide, diamond and archer push-ups keep 64%',
   check('it needs a barbell (an EZ bar) at home or in the gym', G._canDoAtHome(n, ['barbell']) && !G._canDoAtHome(n, ['dumbbells']));
 }
 
+// ── Session names: AI sessions and History edits ─────────────────────────────
+// Henrik, 2026-12-11: "Replacing one days training with an AI override still keeps the name, now I have a LegsA in history
+// with triceps and chest exercises. AI programs should be named AI Custom <insert generated cool name>. Edit history should
+// enable free text changing name of session."
+{
+  console.log('\n── Session names ───────');
+  check('an AI session is called "AI Custom <name>"', G._aiSessionName('Tricep Tsunami') === 'AI Custom Tricep Tsunami');
+  check('…never "AI Custom AI Custom"', G._aiSessionName('AI Custom Glute Rebellion') === 'AI Custom Glute Rebellion');
+  check('…and gets a name even with no title', G._aiSessionName('') === 'AI Custom Session');
+  const oo = { name: 'AI Custom Tricep Tsunami' };
+  check('saving an AI session stores its AI Custom name, not the program day\'s', G._sessionNameForSave(false, '', oo, 'Legs A') === 'AI Custom Tricep Tsunami');
+  check('saving a plan session stores no name of its own', G._sessionNameForSave(false, '', null, 'Legs A') === null);
+  check('editing: the typed name is saved', G._sessionNameForSave(true, '  Arms and chest ', null, 'Legs A') === 'Arms and chest');
+  check('editing: typing the day\'s own name back, or clearing it, leaves no name of its own', G._sessionNameForSave(true, 'Legs A', null, 'Legs A') === null && G._sessionNameForSave(true, '', oo, 'Legs A') === null);
+  check('editing: a name is cut at 80 characters', G._sessionNameForSave(true, 'x'.repeat(90), null, 'Legs A').length === 80);
+  check('a log with its own name shows that name', G._logLabel({ day: 1, name: 'AI Custom Tricep Tsunami' }) === 'AI Custom Tricep Tsunami');
+  check('a log without one shows the program day\'s name', G._logLabel({ day: 1 }) === G.getDayLabel(1));
+  // History list and detail show the session's own name
+  const _keepLogs = G.logs;
+  G.logs = [{ id: 77, date: '2026-12-11', day: 1, name: 'AI Custom <b>Tsunami</b>', exercises: [] }];
+  const hl = { innerHTML: '' }; _idStore['history-list'] = hl;
+  try { G.renderHistory(); } catch (e) { hl.innerHTML = 'ERR ' + e.message; }
+  check('History lists the session under its own name, escaped', hl.innerHTML.includes('AI Custom &lt;b&gt;Tsunami&lt;/b&gt;'), hl.innerHTML.slice(0, 200));
+  // Edit history: the name box shows the session's name
+  const nm = { value: '', hidden: true }; _idStore['log-session-name'] = nm;
+  G._editRestoreHeader({ id: 77, date: '2026-12-11', day: 1, name: 'AI Custom Tricep Tsunami' });
+  check('Edit shows the session name, ready to change', nm.hidden === false && nm.value === 'AI Custom Tricep Tsunami');
+  G._editRestoreHeader({ id: 78, date: '2026-12-10', day: 1 });
+  check('…and the program day\'s name for a session without its own', nm.value === G.getDayLabel(1));
+  check('the name box is in the Log form, hidden until a History session is edited', /<input type="text" id="log-session-name"[^>]*maxlength="80" hidden>/.test(html));
+  check('saveLog stores the name and hides the box again', /_sessionNameForSave\(!!editId,_nmEl&&_nmEl\.value,_oo,getDayLabel\(day\)\)/.test(String(G.saveLog)) && /_nmEl\.hidden=true/.test(String(G.saveLog)));
+  G.logs = _keepLogs; delete _idStore['history-list']; delete _idStore['log-session-name'];
+}
+
 // ── Cable Skull Crusher ──────────────────────────────────────────────────────
 // Henrik, 2026-12-11: "Add Cable Skull Crusher to library, cable with 1/2 gear choice".
 {
@@ -10418,7 +10452,7 @@ setTimeout(() => { check('every async check finished within 30 s', false); _summ
     {name: 'Squat', sets: 4, reps: '7'}, {name: 'Pull-ups', sets: 3, reps: 'max'}, {name: 'Leg Curl', sets: 3, reps: '20'}]})], 1, cat);
   const oo = p.oneOff;
   check('AI today: the program does not change', p.prog === null);
-  check('AI today: a one-off for today\'s day', oo && oo.day === 1 && oo.name === 'Today — Full body' && oo.date === new Date().toISOString().split('T')[0]);
+  check('AI today: a one-off for today\'s day', oo && oo.day === 1 && oo.name === 'AI Custom Full body' && oo.date === new Date().toISOString().split('T')[0]);
   check('AI today: reps snap onto a legal count and the tag follows',
     oo.exercises[0].sets === '6-6-6-6' && oo.exercises[0].tag === 'strength' && oo.exercises[2].sets === '15-15-15' && oo.exercises[2].tag === 'rehab',
     JSON.stringify(oo.exercises));
@@ -10428,12 +10462,12 @@ setTimeout(() => { check('every async check finished within 30 s', false); _summ
   G._programs = [prog]; G._activeProgramIndex = 0;
   G.setData('wkt-draft', null);
   G.setData('wkt-oneoff', oo);
-  check('one-off: today it replaces its day', G._planDay(1) === G.getData('wkt-oneoff', null) || G._planDay(1).name === 'Today — Full body');
+  check('one-off: today it replaces its day', G._planDay(1) === G.getData('wkt-oneoff', null) || G._planDay(1).name === 'AI Custom Full body');
   check('one-off: other days are the program\'s', G._planDay(2).name === 'Day 2 — Pull A');
   G.setData('wkt-oneoff', Object.assign({}, oo, {date: '2020-01-01'}));
   check('one-off: an old one is ignored', G._planDay(1).name === 'Day 1 — Push A');
   G.setData('wkt-draft', {day: '1', oneOff: oo.id});
-  check('one-off: …unless an unsaved workout was started on it', G._planDay(1).name === 'Today — Full body');
+  check('one-off: …unless an unsaved workout was started on it', G._planDay(1).name === 'AI Custom Full body');
   G.setData('wkt-draft', {day: '1', oneOff: oo.id, savedLogId: 5});
   check('one-off: a saved workout lets it go', G._planDay(1).name === 'Day 1 — Push A');
   G.setData('wkt-draft', null); G.setData('wkt-oneoff', null);
