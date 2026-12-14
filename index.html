@@ -49,7 +49,7 @@
   .tab{font-size:13px;font-weight:500;text-transform:uppercase;letter-spacing:1.5px;padding:8px 14px 12px;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap;transition:all 0.15s;background:none;border-top:none;border-left:none;border-right:none;font-family:var(--font-ui);}
   .tab.active{color:var(--accent);border-bottom-color:var(--accent);}
   /* Bottom primary navigation (5 tabs) — thumb-reachable, ported from the peptide app */
-  .navbar{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--surface);border-top:1px solid var(--border);z-index:100;padding-bottom:env(safe-area-inset-bottom,0);padding-left:max(22px,env(safe-area-inset-left));padding-right:max(22px,env(safe-area-inset-right));}
+  .navbar{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--surface);border-top:1px solid var(--border);z-index:100;padding-bottom:env(safe-area-inset-bottom,0);padding-left:max(22px,env(safe-area-inset-left));padding-right:max(22px,env(safe-area-inset-right));}body.kb-open .navbar{display:none;}
   .navbtn{flex:1;background:none;border:none;color:var(--muted);font-family:var(--font-ui);font-size:11px;font-weight:700;letter-spacing:0.2px;padding:9px 4px 14px;cursor:pointer;transition:color 0.15s;position:relative;}
   .navic{display:block;font-size:26px;line-height:1.2;margin-bottom:2px;font-weight:400;}
   .navbtn.active{color:var(--accent);}
@@ -258,6 +258,8 @@
   .ex-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px 12px 10px;margin-bottom:10px;}
   .ex-card.ex-done{border-color:#2f6b4a;}
   .ex-card[data-hurry-off]{display:none;}
+  .ps-spin{position:absolute;left:50%;top:50%;margin:-13px 0 0 -13px;animation:psSpin 0.9s linear infinite;}
+  @keyframes psSpin{to{transform:rotate(360deg);}}
   .ex-card[data-hurry-drop] .exc-rx::before{content:'DROP SET · each row to failure';font-size:15px;font-weight:700;color:var(--accent);flex-basis:100%;}
   .hurry-modes{display:flex;gap:6px;margin-bottom:10px;}
   .hurry-mode{flex:1;background:var(--surface);border:1px solid var(--border);color:var(--text);font-size:16px;font-weight:600;border-radius:8px;padding:8px 6px;cursor:pointer;font-family:var(--font-ui);}
@@ -650,7 +652,7 @@
 const VERSION='1.289';
 // BUILD_NO counts staging builds and is never rewritten by Push to Prod (which resets VERSION to
 // prod's own counter). The What's new card is keyed to it, so its rows show in both apps (2026-11-01).
-const BUILD_NO='1.423';
+const BUILD_NO='1.426';
 const IS_STAGING=(window.location.pathname||'').startsWith('/workout-staging');
 // Backend data namespace, sent as X-App-Id on every call. Staging gets its own so
 // testing here cannot write over production data — before 2026-08-01 both sent no
@@ -1096,7 +1098,16 @@ function _initSwipeNav(){
 function initTabVis(){const saved=getData('wkt-tab-vis',{});_pageVis=Object.assign({},PAGE_DEFAULTS,saved);PRIMARY_ORDER.forEach(function(p){try{var s=localStorage.getItem('wkt-last-sub-'+p);if(s)_lastSub[p]=s;}catch(e){}});applyTabVis();}
 function applyTabVis(){PRIMARY_ORDER.forEach(function(p){var b=document.getElementById('navbtn-'+p);if(b)b.style.display=_groupVisibleSubs(p).length?'':'none';});if(_currentPrimary)_applySubtabVis(_currentPrimary);}
 function toggleTabVis(id){if(id==='settings')return;_pageVis[id]=!_pageVis[id];setData('wkt-tab-vis',_pageVis);pushSettingsToAgent({'wkt-tab-vis':_pageVis});if(!_pageVis[id]&&_currentPage===id)showPage(_subVisible('plan')?'plan':'today');applyTabVis();buildTabsSettingsCard();}
-async function pushSettingsToAgent(kv){try{await fetch(AGENT_URL+'/user-settings',{method:'POST',headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify({settings:kv})});}catch(e){}}
+// Same rule as the programs (2026-12-14): a setting saved here stays "pending" until the backend answers OK, and a sync
+// never overwrites a pending setting with the backend's older value; it sends it again instead.
+var _setPushSeq=0;
+async function pushSettingsToAgent(kv){var seq=++_setPushSeq,pend=getData('wkt-settings-pending',{})||{};Object.keys(kv||{}).forEach(function(k){pend[k]={seq:seq,v:kv[k]};});setData('wkt-settings-pending',pend);
+  try{var r=await fetch(AGENT_URL+'/user-settings',{method:'POST',headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify({settings:kv})});
+    if(r&&r.ok){var p2=getData('wkt-settings-pending',{})||{};Object.keys(kv||{}).forEach(function(k){if(p2[k]&&p2[k].seq===seq)delete p2[k];});setData('wkt-settings-pending',p2);}}catch(e){}}
+// Pure: the backend's settings without the keys still pending on this device.
+function _settingsOnSync(remote,pending){var out={};Object.keys(remote||{}).forEach(function(k){if(!(pending&&pending[k]!==undefined))out[k]=remote[k];});return out;}
+// The pending keys go up again with the values that were saved.
+function _resendPendingSettings(){var pend=getData('wkt-settings-pending',{})||{},kv={},any=false;Object.keys(pend).forEach(function(k){if(pend[k]&&'v' in pend[k]){kv[k]=pend[k].v;any=true;}});if(any)pushSettingsToAgent(kv);}
 // Seed the staging environment with a copy of this account's production data.
 // Staging has its own backend namespace (see APP_ID), so it starts empty; this is
 // how you get real data over there to test against. One-way — it only ever writes
@@ -1134,7 +1145,7 @@ async function copyDataToStage(){
   }
 }
 function wipeLocalCache(){if(!confirm('Clear all locally cached data? The app will reload and re-fetch everything from the backend. You will stay signed in.'))return;var _t=window.localStorage.getItem('google_token');var _e=window.localStorage.getItem('google_email');var _s=window.localStorage.getItem('session_token');window.localStorage.clear();if(_t)window.localStorage.setItem('google_token',_t);if(_e)window.localStorage.setItem('google_email',_e);if(_s)window.localStorage.setItem('session_token',_s);window.location.reload();}
-async function syncSettingsFromAgent(){try{const r=await fetch(AGENT_URL+'/user-settings',{headers:authHeaders()});if(!r.ok)return;const s=await r.json();if(!s)return;if(s['wkt-tab-vis']){_pageVis=Object.assign({},PAGE_DEFAULTS,s['wkt-tab-vis']);setData('wkt-tab-vis',s['wkt-tab-vis']);applyTabVis();buildTabsSettingsCard();}if(s['template_weights']){Object.entries(s['template_weights']).forEach(function(e){setData('template_weights_day'+e[0],e[1]);});}if(s['wkt-profile']){var _sp=s['wkt-profile'];if(_sp&&typeof _sp==='object'){setData('wkt-profile',Object.assign({},getData('wkt-profile',{}),_sp));if(typeof buildProfileCard==='function')buildProfileCard();}}if(s['wkt-theme']&&getData('wkt-theme',null)!==s['wkt-theme']&&typeof applyTheme==='function')applyTheme(s['wkt-theme']);if(s['wkt-macro-targets']!==undefined)setData('wkt-macro-targets',s['wkt-macro-targets']);if(s['wkt-macro-phase'])setData('wkt-macro-phase',s['wkt-macro-phase']);if(s['wkt-on-hormones']!==undefined)setData('wkt-on-hormones',s['wkt-on-hormones']===true);if(s['wkt-macro-include-training']!==undefined)setData('wkt-macro-include-training',s['wkt-macro-include-training']===true);if((s['wkt-macro-targets']!==undefined||s['wkt-macro-phase']||s['wkt-on-hormones']!==undefined||s['wkt-macro-include-training']!==undefined)&&typeof _currentPage!=='undefined'&&_currentPage==='macros')_wkFetchSuggest();if(s['wkt-chart-scale']){_chartScale=s['wkt-chart-scale'];setData('wkt-chart-scale',s['wkt-chart-scale']);}if(s['user_sex']||s['user_height']||s['user_weight']||s['user_age']){var _wp=getData('wkt-profile',{});if(s['user_sex'])_wp.gender=s['user_sex']==='female'?'female':'male';if(s['user_height'])_wp.height=parseFloat(s['user_height']);if(s['user_weight'])_wp.weight=parseFloat(s['user_weight']);if(s['user_age'])_wp.age=parseInt(s['user_age']);setData('wkt-profile',_wp);}if(s['wo_db_toggles']){Object.entries(s['wo_db_toggles']).forEach(function(e){localStorage.setItem('wk-db-'+e[0],String(e[1]));});}if(s['wo_gear_toggles']){Object.entries(s['wo_gear_toggles']).forEach(function(e){localStorage.setItem('wk-gear-'+e[0],String(e[1]));});}if(s['wo_cable2_toggles']){Object.entries(s['wo_cable2_toggles']).forEach(function(e){localStorage.setItem('wk-cable2-'+e[0],String(e[1]));});}if(s['wkt-unit']){localStorage.setItem('wkt-unit',String(s['wkt-unit']));_refreshUnitUI();}if(Array.isArray(s['wkt-home-equip']))setData('wkt-home-equip',s['wkt-home-equip']);if(s['wkt-home-level'])setData('wkt-home-level',s['wkt-home-level']);if(s['wkt-home-weights']&&typeof s['wkt-home-weights']==='object')setData('wkt-home-weights',s['wkt-home-weights']);if(Array.isArray(s['wkt-gym-equip']))setData('wkt-gym-equip',s['wkt-gym-equip']);if(s['wkt-oneoff']!==undefined)setData('wkt-oneoff',s['wkt-oneoff']);if(s['wkt-whatsnew-seen']){setData('wkt-whatsnew-seen',String(s['wkt-whatsnew-seen']));buildWhatsNewCard();}if(s['wkt-deload']!==undefined){var _dlPrev=!!_deloadActive;_deloadActive=!!s['wkt-deload'];setData('wkt-deload',_deloadActive);var _ppD=document.getElementById('page-today');if(_ppD&&_ppD.classList&&_ppD.classList.contains('active'))renderWorkout(_selectedProgramDay);if(_dlPrev!==!!_deloadActive){var _lpD=document.getElementById('page-log');if(_lpD&&_lpD.classList&&_lpD.classList.contains('active')){var _lcD=document.getElementById('structured-log');var _hrD=_lcD&&Array.from(_lcD.querySelectorAll('input[data-type="reps"]')).some(function(i){return parseInt(i.value)>0;});if(!_hrD){var _ldD=document.getElementById('log-day');if(_ldD&&_ldD.value)prefillLog(_ldD.value);}}}}var _pp=document.getElementById('ppanel-overview');if(_pp&&!_pp.classList.contains('hidden')){drawBmiChart();drawLbmChart();}}catch(e){}}
+async function syncSettingsFromAgent(){try{const r=await fetch(AGENT_URL+'/user-settings',{headers:authHeaders()});if(!r.ok)return;const _rs=await r.json();if(!_rs)return;const s=_settingsOnSync(_rs,getData('wkt-settings-pending',{}));_resendPendingSettings();if(s['wkt-tab-vis']){_pageVis=Object.assign({},PAGE_DEFAULTS,s['wkt-tab-vis']);setData('wkt-tab-vis',s['wkt-tab-vis']);applyTabVis();buildTabsSettingsCard();}if(s['template_weights']){Object.entries(s['template_weights']).forEach(function(e){setData('template_weights_day'+e[0],e[1]);});}if(s['wkt-profile']){var _sp=s['wkt-profile'];if(_sp&&typeof _sp==='object'){setData('wkt-profile',Object.assign({},getData('wkt-profile',{}),_sp));if(typeof buildProfileCard==='function')buildProfileCard();}}if(s['wkt-theme']&&getData('wkt-theme',null)!==s['wkt-theme']&&typeof applyTheme==='function')applyTheme(s['wkt-theme']);if(s['wkt-macro-targets']!==undefined)setData('wkt-macro-targets',s['wkt-macro-targets']);if(s['wkt-macro-phase'])setData('wkt-macro-phase',s['wkt-macro-phase']);if(s['wkt-on-hormones']!==undefined)setData('wkt-on-hormones',s['wkt-on-hormones']===true);if(s['wkt-macro-include-training']!==undefined)setData('wkt-macro-include-training',s['wkt-macro-include-training']===true);if((s['wkt-macro-targets']!==undefined||s['wkt-macro-phase']||s['wkt-on-hormones']!==undefined||s['wkt-macro-include-training']!==undefined)&&typeof _currentPage!=='undefined'&&_currentPage==='macros')_wkFetchSuggest();if(s['wkt-chart-scale']){_chartScale=s['wkt-chart-scale'];setData('wkt-chart-scale',s['wkt-chart-scale']);}if(s['user_sex']||s['user_height']||s['user_weight']||s['user_age']){var _wp=getData('wkt-profile',{});if(s['user_sex'])_wp.gender=s['user_sex']==='female'?'female':'male';if(s['user_height'])_wp.height=parseFloat(s['user_height']);if(s['user_weight'])_wp.weight=parseFloat(s['user_weight']);if(s['user_age'])_wp.age=parseInt(s['user_age']);setData('wkt-profile',_wp);}if(s['wo_db_toggles']){Object.entries(s['wo_db_toggles']).forEach(function(e){localStorage.setItem('wk-db-'+e[0],String(e[1]));});}if(s['wo_gear_toggles']){Object.entries(s['wo_gear_toggles']).forEach(function(e){localStorage.setItem('wk-gear-'+e[0],String(e[1]));});}if(s['wo_cable2_toggles']){Object.entries(s['wo_cable2_toggles']).forEach(function(e){localStorage.setItem('wk-cable2-'+e[0],String(e[1]));});}if(s['wkt-unit']){localStorage.setItem('wkt-unit',String(s['wkt-unit']));_refreshUnitUI();}if(Array.isArray(s['wkt-home-equip']))setData('wkt-home-equip',s['wkt-home-equip']);if(s['wkt-home-level'])setData('wkt-home-level',s['wkt-home-level']);if(s['wkt-home-weights']&&typeof s['wkt-home-weights']==='object')setData('wkt-home-weights',s['wkt-home-weights']);if(Array.isArray(s['wkt-gym-equip']))setData('wkt-gym-equip',s['wkt-gym-equip']);if(s['wkt-oneoff']!==undefined)setData('wkt-oneoff',s['wkt-oneoff']);if(s['wkt-whatsnew-seen']){setData('wkt-whatsnew-seen',String(s['wkt-whatsnew-seen']));buildWhatsNewCard();}if(s['wkt-deload']!==undefined){var _dlPrev=!!_deloadActive;_deloadActive=!!s['wkt-deload'];setData('wkt-deload',_deloadActive);var _ppD=document.getElementById('page-today');if(_ppD&&_ppD.classList&&_ppD.classList.contains('active'))renderWorkout(_selectedProgramDay);if(_dlPrev!==!!_deloadActive){var _lpD=document.getElementById('page-log');if(_lpD&&_lpD.classList&&_lpD.classList.contains('active')){var _lcD=document.getElementById('structured-log');var _hrD=_lcD&&Array.from(_lcD.querySelectorAll('input[data-type="reps"]')).some(function(i){return parseInt(i.value)>0;});if(!_hrD){var _ldD=document.getElementById('log-day');if(_ldD&&_ldD.value)prefillLog(_ldD.value);}}}}var _pp=document.getElementById('ppanel-overview');if(_pp&&!_pp.classList.contains('hidden')){drawBmiChart();drawLbmChart();}}catch(e){}}
 function buildTabsSettingsCard(){var card=document.getElementById('s-tabs-card');if(!card)return;var rows=Object.entries(PAGE_LABELS).map(function(e){var id=e[0];var label=e[1];var on=!!_pageVis[id];return'<div style="padding:11px 16px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border)"><span style="font-size:13px;color:var(--text)">'+label+'</span><button onclick="toggleTabVis(\''+id+'\')" style="background:'+(on?'var(--accent)':'var(--surface2)')+';color:'+(on?'#000':'var(--muted)')+';border:1px solid '+(on?'transparent':'var(--border)')+';border-radius:20px;padding:4px 14px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;min-width:48px">'+(on?'ON':'OFF')+'</button></div>';}).join('');card.innerHTML='<div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden;">'+sSecHdr('tabs','Tabs')+sSecBody('tabs')+rows+'<div style="padding:8px 16px 10px;font-size:11px;color:var(--muted)">Settings is always visible</div></div></div>';}
 const EX_OPTS_HTML='<optgroup label="Legs"><option>Squat</option><option>Romanian Deadlift</option><option>Deadlift</option><option>Leg Press</option><option>45° Leg Press</option><option>Bilateral Leg Press</option><option>Smith Machine Squat</option><option>Leg Curl</option><option>Leg Extension</option><option>Calf Raises</option><option>Lunges</option><option>Bulgarian Split Squat</option><option>Hip Thrust</option><option>Hip Adductor (inside hips)</option><option>Hip Abductor (outside hips)</option><option>Hack Squat</option><option>Seated Calf Raise</option><option>Kettlebell Goblet Squat</option><option>Kettlebell Front Squat</option><option>Kettlebell Reverse Lunge</option><option>Kettlebell Deadlift</option><option>Kettlebell Romanian Deadlift</option><option>Band Leg Curl</option><option>Band Leg Extension</option><option>Kettlebell Glute Bridge</option><option>Kettlebell Calf Raise</option><option>Bodyweight Squat</option><option>Single-leg RDL</option><option>Bodyweight Good Morning</option><option>Nordic Curl</option><option>Sissy Squat</option><option>Single-leg Glute Bridge</option><option>Single-leg Calf Raise</option></optgroup><optgroup label="Back"><option>Pull-ups</option><option>Weighted Pull-ups</option><option>Chin-ups</option><option>Barbell Row</option><option>Cable Row</option><option>Lat Pulldown</option><option>Drape Pulldowns</option><option>Straight-Arm Lat Pushdown</option><option>T-Bar Row</option><option>Face Pulls</option><option>Rear Delt Fly</option><option>Rear Delt Cable Fly</option><option>Rear Delt Pullback</option><option>Shrug</option><option>Chest-Supported Row</option><option>Assisted Pull-up Machine</option><option>Muscle Up</option><option>Assisted Muscle Up</option><option>Clapping Pull-ups</option><option>Band Lat Pull</option><option>Band Straight-arm Pull</option><option>Kettlebell Row</option><option>Band Seated Row</option><option>Inverted Row</option><option>Underhand Inverted Row</option><option>Band Face Pull</option><option>Band Rear Delt Fly</option><option>Prone T-Raise</option></optgroup><optgroup label="Chest"><option>Chest Machine Press</option><option>Incline DB Press</option><option>Bench Press</option><option>Incline Bench Press</option><option>Cable Fly</option><option>Low-to-high Cable Fly</option><option>Push-ups</option><option>Dips</option><option>Pec Deck (chest fly machine)</option><option>Assisted Dip Machine</option><option>Plyo Push-ups</option><option>Kettlebell Floor Press</option><option>Band Incline Press</option><option>Band Chest Press</option><option>Band Chest Fly</option><option>Band Low-to-high Fly</option><option>Decline Push-ups</option><option>Wide Push-ups</option><option>Archer Push-ups</option><option>Chair Dips</option></optgroup><optgroup label="Shoulders"><option>Landmine Press</option><option>Overhead Press</option><option>Arnold Press</option><option>Lateral Raise</option><option>Cable Lateral Raise</option><option>Y-Raise</option><option>Front Raise</option><option>Upright Row</option><option>Cable External Rotation</option><option>Shoulder Press Machine</option><option>Machine Lateral Raise</option><option>Behind the Neck Press</option><option>Kettlebell Overhead Press</option><option>Band Shoulder Press</option><option>Kettlebell Half-kneeling Press</option><option>Band Lateral Raise</option><option>Band Y-Raise</option><option>Band External Rotation</option><option>Pike Push-ups</option><option>Prone Y-Raise</option><option>Prone External Rotation</option></optgroup><optgroup label="Arms"><option>Barbell Curl</option><option>Hammer Curl</option><option>EZ Bar Curl</option><option>Preacher Curl</option><option>Overhead Tricep Cable</option><option>Tricep Pushdown</option><option>Skull Crushers</option><option>Cable Skull Crusher</option><option>Close Grip Press</option><option>Bicep Curl Machine</option><option>Tricep Extension Machine</option><option>Cable Bicep Curl</option><option>Bayesian Curl</option><option>Band Curl</option><option>Kettlebell Hammer Curl</option><option>Band Tricep Extension</option><option>Band Overhead Tricep Extension</option><option>Diamond Push-ups</option></optgroup>';
 let logs=getData('workout_logs',[]);
@@ -1457,17 +1468,34 @@ function initPrograms(){
   var _ec=_ensurePrograms();if(_endDueTempChanges())_ec=true;if(_ec)savePrograms();
   rebuildDayGrid();rebuildLogDaySelect();
 }
-function savePrograms(){setData('workout_programs',{programs:_programs,active_index:_activeProgramIndex});pushProgramsToAgent();}
-async function pushProgramsToAgent(){try{await fetch(AGENT_URL+'/workout-programs',{method:'POST',headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify({programs:_programs,active_index:_activeProgramIndex})});}catch(e){}}
+// A program saved on this device is "pending" until the backend answers OK (Henrik, 2026-12-14: "I created a new
+// program using AI, 3 days legs pull push, now it is gone???"). The push used to ignore a failed answer, and the next
+// sync replaced the phone's list with the backend's older one, so the new program was gone everywhere. The pending
+// stamp lives in localStorage so it survives closing the app; only an OK answer to the newest save clears it.
+var _progSaveSeq=0;
+function savePrograms(){_progSaveSeq++;setData('workout_programs',{programs:_programs,active_index:_activeProgramIndex});setData('workout_programs_pending',_nowStamp());pushProgramsToAgent();}
+async function pushProgramsToAgent(){var stamp=getData('workout_programs_pending',null);try{var r=await fetch(AGENT_URL+'/workout-programs',{method:'POST',headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify({programs:_programs,active_index:_activeProgramIndex})});
+  if(r&&r.ok&&getData('workout_programs_pending',null)===stamp)setData('workout_programs_pending',null);return !!(r&&r.ok);}catch(e){return false;}}
+// Pure: the list a sync keeps. Nothing pending here: the backend's list. Pending (this device saved after the backend
+// last heard from it): this device's list, plus any program saved elsewhere after that pending save, so a second
+// device's new program is not lost either. A program is matched by name.
+function _programsOnSync(local,remote,pendingAt){
+  var rp=(remote&&remote.programs)||[];
+  if(!pendingAt)return rp.length?{programs:rp,active_index:Math.min(remote.active_index||0,rp.length-1),keptLocal:false}:null;
+  var lp=(local&&local.programs)||[],names={};lp.forEach(function(p){if(p&&p.name)names[p.name]=1;});
+  var add=rp.filter(function(p){return p&&!names[p.name]&&p.touchedAt&&p.touchedAt>pendingAt;});
+  var out=lp.concat(add);return{programs:out,active_index:Math.min((local&&local.active_index)||0,Math.max(0,out.length-1)),keptLocal:true};
+}
 async function syncProgramsFromAgent(){
   try{
+    const seq=_progSaveSeq;
     const r=await fetch(AGENT_URL+'/workout-programs',{headers:authHeaders()});
     if(!r.ok)return;
     const remote=await r.json();
-    if(remote&&remote.programs&&remote.programs.length){
-      _programs=remote.programs;
-      _activeProgramIndex=Math.min(remote.active_index||0,_programs.length-1);
-    }
+    // A save made while this GET was on its way is newer than what came back: treat it as pending.
+    var pend=getData('workout_programs_pending',null)||(seq!==_progSaveSeq?_nowStamp():null);
+    var keep=_programsOnSync({programs:_programs,active_index:_activeProgramIndex},remote,pend);
+    if(keep){_programs=keep.programs;_activeProgramIndex=keep.active_index;}
     _ensurePrograms();_endDueTempChanges();
     setData('workout_programs',{programs:_programs,active_index:_activeProgramIndex});
     pushProgramsToAgent();
@@ -5772,14 +5800,14 @@ function _psAwait(kind,run){var done=false;
     _psStep=kind==='stop'?'stopfailed':'failed';_psMsg=_psWarn.msg;_psRenderCar();_psRenderModal();},PS_ANSWER_MS);
   return run().then(function(res){done=true;return res;});}
 // From the Log's question the outside temperature says heat or cool; from the header car it is not known until the car says.
-async function psYes(){var mode=_psTemp==null?'on':_psTemp<PS_COLD_C?'heat':'cool';_psStep='starting';_psRenderModal();
+async function psYes(){var mode=_psTemp==null?'on':_psTemp<PS_COLD_C?'heat':'cool';_psStep='starting';_psRenderModal();_psRenderCar();
   var res=await _psAwait('start',function(){return _psStart();});if(res.code)return _psAskCode('start',res.msg);_psStep=res.ok?'on':'failed';_psMsg=res.msg;
   _psWarn=res.ok?null:{kind:'start',msg:res.msg};if(res.ok)_psShowCar(mode);else _psRenderCar();_psRenderModal();}
 function psTurnOn(){_psTemp=null;return psYes();}
-async function psTurnOff(){_psStep='stopping';_psRenderModal();var res=await _psAwait('stop',function(){return _psStart('/stop');});
+async function psTurnOff(){_psStep='stopping';_psRenderModal();_psRenderCar();var res=await _psAwait('stop',function(){return _psStart('/stop');});
   if(res.code)return _psAskCode('stop',res.msg);
   if(res.ok){_psWarn=null;_psHideCar();_psStep='off';}else{_psStep='stopfailed';_psMsg=res.msg;_psWarn={kind:'stop',msg:res.msg};_psRenderCar();}_psRenderModal();}
-function _psAskCode(then,msg){_psCodeThen=then;_psCodeErr='';_psStep='code';_psMsg=msg;_psRenderModal();openModal('psModal');
+function _psAskCode(then,msg){_psCodeThen=then;_psCodeErr='';_psStep='code';_psMsg=msg;_psRenderModal();_psRenderCar();openModal('psModal');
   setTimeout(function(){var i=document.getElementById('ps-code');if(i&&i.focus)i.focus();},50);}
 async function psSendCode(){var i=document.getElementById('ps-code');var code=i?String(i.value||'').replace(/\D/g,''):'';
   if(code.length<4){_psCodeErr='Type the digits of the code Polestar sent you.';return _psRenderModal();}
@@ -5815,9 +5843,15 @@ function _psRenderCar(){var el=document.getElementById('hdr-car');if(!el)return;
   var mode=_psCar||(_ps&&_ps.set?'off':'');
   if(!mode){el.hidden=true;el.innerHTML='';return;}
   // The warning triangle sits over the car while the last start or stop got no answer or was refused.
-  el.innerHTML=_psWarn?'<span style="position:relative;display:inline-flex">'+_psCarSvg(mode,48)+_psWarnSvg()+'</span>':_psCarSvg(mode,48);el.hidden=false;
-  if(el.setAttribute)el.setAttribute('aria-label',_psWarn?'Polestar: the car did not answer. Tap for details':'Polestar climate');
+  // A spinner turns over the car while a start or stop waits for the car to answer (Henrik, 2026-12-14: "when the car is
+  // waiting to start heating up, there should be an animation showing it is waiting for the car ... a normal spinner over the yellow car").
+  var busy=_psBusy();
+  el.innerHTML=(_psWarn&&!busy)?'<span style="position:relative;display:inline-flex">'+_psCarSvg(mode,48)+_psWarnSvg()+'</span>':busy?'<span style="position:relative;display:inline-flex">'+_psCarSvg(mode,48)+_psSpinSvg()+'</span>':_psCarSvg(mode,48);el.hidden=false;
+  if(el.setAttribute)el.setAttribute('aria-label',busy?'Polestar: waiting for the car to answer':_psWarn?'Polestar: the car did not answer. Tap for details':'Polestar climate');
   if(typeof _fitHeaderTitle==='function')_fitHeaderTitle();}
+function _psBusy(){return _psStep==='starting'||_psStep==='stopping';}
+function _psSpinSvg(){return '<svg class="ps-spin" width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="12" fill="rgba(0,0,0,0.6)"/>'
+  +'<circle cx="13" cy="13" r="8" fill="none" stroke="rgba(255,255,255,0.3)" stroke-width="3"/><path d="M13 5a8 8 0 0 1 8 8" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg>';}
 function _psWarnSvg(){return '<svg class="ps-warn" width="20" viewBox="0 0 24 22" aria-hidden="true" style="position:absolute;top:0;right:-4px">'
   +'<path d="M12 1 23 21H1z" fill="#ffc400" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/><path d="M12 8v6" stroke="#000" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="17.5" r="1.4" fill="#000"/></svg>';}
 function syncPolestarCar(){return _psLoad().then(_psRenderCar);}
@@ -5957,6 +5991,16 @@ async function wlSetOwn(){var cur=_wlOwn>0?(_wlOwn/1000).toFixed(2):'';
   try{var r=await fetch(AGENT_URL+'/user-settings',{method:'POST',headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify({settings:{'water-goal-ml':ml||null}})});
     if(!r.ok){alert('Not saved: the server answered '+r.status+'.');return;}}catch(e){alert('Not saved: could not reach the server.');return;}
   _wlOwn=ml;if(ml)localStorage.setItem('water-goal-ml',String(ml));else localStorage.removeItem('water-goal-ml');_wlRender();}
+// The bottom bar and the iOS keyboard (Henrik, 2026-12-14, screenshot: "Sometimes menu bar follows scroll"). In the installed
+// iOS app a position:fixed bar is laid out against the viewport the keyboard shortened, and can be left mid-screen, moving with
+// the page, after the keyboard closes. The bar is hidden while a field has the keyboard (body.kb-open) and comes back once no
+// field has it, with a scroll to the same place, which makes iOS lay fixed elements out against the full screen again.
+function _kbField(el){if(!el||!el.tagName)return false;var t=String(el.tagName).toLowerCase();if(t==='textarea')return true;if(t!=='input')return !!el.isContentEditable;
+  return ['button','checkbox','radio','range','submit','reset','file','color','hidden','image'].indexOf(String(el.type||'text').toLowerCase())<0;}
+function _kbSync(){var b=document.body;if(!b||!b.classList)return false;var on=_kbField(document.activeElement);var was=b.classList.contains('kb-open');
+  if(on)b.classList.add('kb-open');else b.classList.remove('kb-open');if(was&&!on&&typeof window!=='undefined'&&window.scrollTo)window.scrollTo(window.pageXOffset||0,window.pageYOffset||0);return on;}
+if(document.addEventListener){document.addEventListener('focusin',_kbSync);document.addEventListener('focusout',function(){setTimeout(_kbSync,60);});}
+if(typeof window!=='undefined'&&window.visualViewport&&window.visualViewport.addEventListener)window.visualViewport.addEventListener('resize',function(){setTimeout(_kbSync,60);});
 </script>
 </body>
 </html>

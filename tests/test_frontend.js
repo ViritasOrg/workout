@@ -915,6 +915,60 @@ console.log('\n── Key functions ──────────────�
   check('the Log page opens on the in-progress workout\'s day', /var _ad=_activeDraft\(\);if\(_ad\)\{var _adn=parseInt\(_ad\.day\)/.test(html));
 })();
 
+// Henrik 2026-12-14: "I created a new program ysing AI, 3 days legs pull push, now it is gone???" A saved program
+// whose push did not reach the backend was replaced by the backend's older list on the next sync. Now a save is
+// pending until the backend answers OK, and a sync never replaces a pending list with an older one.
+(function(){
+  const old = { name: 'Doorframe Too Narrow', touchedAt: '2026-11-16T19:26:52.341Z', days: [] };
+  const neu = { name: 'AI Custom Leg Day Riot', touchedAt: '2026-12-14T14:00:00.000Z', days: [{}, {}, {}] };
+  const other = { name: 'Made On The iPad', touchedAt: '2026-12-14T15:00:00.000Z', days: [] };
+  const remote = { programs: [old], active_index: 0 };
+  const local = { programs: [old, neu], active_index: 1 };
+  const nothing = G._programsOnSync(local, remote, null);
+  check('programs sync: nothing pending → the backend\'s list is taken', nothing.programs.length === 1 && !nothing.keptLocal);
+  const kept = G._programsOnSync(local, remote, '2026-12-14T14:00:01.000Z');
+  check('programs sync: a pending new program is kept, never replaced by the backend\'s older list',
+    kept.keptLocal && kept.programs.map(p => p.name).join('|') === 'Doorframe Too Narrow|AI Custom Leg Day Riot' && kept.active_index === 1);
+  const both = G._programsOnSync(local, { programs: [old, other], active_index: 0 }, '2026-12-14T14:00:01.000Z');
+  check('…and a program another device saved after that is added, not lost', both.programs.map(p => p.name).indexOf('Made On The iPad') === 2);
+  const delOld = G._programsOnSync({ programs: [neu], active_index: 0 }, remote, '2026-12-14T14:00:01.000Z');
+  check('…and a program deleted here (pending) does not come back from the backend', delOld.programs.length === 1 && delOld.programs[0].name === neu.name);
+  check('programs sync: an empty backend with nothing pending changes nothing', G._programsOnSync(local, {}, null) === null);
+  check('settings sync: a pending key is left out of what the backend overwrites',
+    JSON.stringify(G._settingsOnSync({ 'wkt-unit': 'kg', 'wkt-theme': 'dark' }, { 'wkt-unit': { seq: 1, v: 'lb' } })) === '{"wkt-theme":"dark"}');
+  // The push and the sync run in their own context: other async blocks in this file change G._programs and G.fetch.
+  const _src = fs.readFileSync(htmlPath, 'utf8');
+  const _pb = _src.slice(_src.indexOf('var _progSaveSeq=0;'), _src.indexOf('function getActiveProgram(){'));
+  const store = {}; let resp = null, remoteList = null;
+  const S = vm.createContext({console, Promise, JSON, Math, String, Date, parseInt,
+    AGENT_URL: 'https://agent', authHeaders: (x) => Object.assign({}, x || {}),
+    getData: (k, d) => (k in store ? JSON.parse(store[k]) || d : d), setData: (k, v) => { store[k] = JSON.stringify(v); },
+    _nowStamp: () => new Date().toISOString(), _ensurePrograms: () => false, _endDueTempChanges: () => false,
+    rebuildDayGrid() {}, rebuildLogDaySelect() {}, buildProgramSettingsCard() {}, prefillLog() {}, _selectedProgramDay: 1,
+    document: {getElementById: () => null},
+    fetch: async (url, opt) => (opt && opt.method === 'POST' ? resp : {ok: true, json: async () => remoteList})});
+  vm.runInContext('var _programs=[],_activeProgramIndex=0;' + _pb, S);
+  const setProgs = (ps, a) => { S._programs = JSON.parse(JSON.stringify(ps)); S._activeProgramIndex = a; };
+  const names = () => S._programs.map(p => p.name).join('|');
+  const settle = () => new Promise(r => setImmediate(r));
+  return (async () => {
+    setProgs([old, neu], 1); resp = {ok: false, status: 401}; remoteList = remote;
+    S.savePrograms(); await settle();
+    check('a failed program push leaves the save pending', !!S.getData('workout_programs_pending', null));
+    await S.syncProgramsFromAgent(); await settle();
+    check('the next sync keeps the new program (the bug: it was replaced by the backend\'s older list)', names() === 'Doorframe Too Narrow|AI Custom Leg Day Riot', names());
+    resp = {ok: true, status: 200}; await S.pushProgramsToAgent();
+    check('an OK answer clears the pending save', S.getData('workout_programs_pending', null) === null);
+    await S.syncProgramsFromAgent(); await settle();
+    check('with nothing pending the sync takes the backend\'s list again', names() === 'Doorframe Too Narrow', names());
+    setProgs([old, neu], 1);
+    const p = S.syncProgramsFromAgent();
+    S._progSaveSeq++; // a save lands (and is answered OK) while the GET is on its way
+    await p; await settle();
+    check('a save made while the sync was fetching is not overwritten by what the fetch brought back', names() === 'Doorframe Too Narrow|AI Custom Leg Day Riot', names());
+  })().catch(e => check('programs sync checks ran', false, String(e && e.stack || e)));
+})();
+
 // Henrik 2026-09-30: "one need to be able to train more than once a day". A second session on
 // the same date is its own log: saveLog no longer offers to overwrite the first, and the two
 // one-time "one log per date" cleanups (which re-ran on every fresh install or wiped cache and
@@ -8668,6 +8722,27 @@ check('…regular, wide, diamond and archer push-ups keep 64%',
   sandbox.openModal = _om; G.logs = _keep; sandbox.addSetToCard = _prevAdd; G.document.getElementById = _gid;
 }
 
+// ── The bottom bar and the iOS keyboard ──────────────────────────────────────
+// Henrik, 2026-12-14 (screenshot of the bar mid-screen): "Sometimes menu bar follows scroll".
+{
+  console.log('\n── Bottom bar and keyboard ───────');
+  const _b = G.document.body, _ae = G.document.activeElement, _st = G.window.scrollTo;
+  const cls = new Set(); let scrolled = 0;
+  G.document.body = { classList: { add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c) } };
+  G.window.scrollTo = () => { scrolled++; };
+  const fe = (tag, type) => ({ tagName: tag, type });
+  check('keyboard: a text, number or date field brings it up; a button, checkbox or slider does not', G._kbField(fe('INPUT', 'text')) && G._kbField(fe('INPUT', 'number')) && G._kbField(fe('INPUT')) && G._kbField(fe('TEXTAREA')) && G._kbField(fe('INPUT', 'date')) && !G._kbField(fe('INPUT', 'checkbox')) && !G._kbField(fe('INPUT', 'range')) && !G._kbField(fe('BUTTON')) && !G._kbField(null));
+  G.document.activeElement = fe('INPUT', 'text'); G._kbSync();
+  check('…the bottom bar hides while a field has the keyboard', cls.has('kb-open') && scrolled === 0);
+  G.document.activeElement = fe('BUTTON'); G._kbSync();
+  check('…and comes back when none has, laid out again by a scroll to the same place', !cls.has('kb-open') && scrolled === 1);
+  G._kbSync();
+  check('…with no scroll when the keyboard was not up', scrolled === 1);
+  check('…the stylesheet hides the bar only then', /body\.kb-open \.navbar\{display:none;\}/.test(html));
+  check('…wired to focus moving and the screen resizing', /addEventListener\('focusin',_kbSync\)/.test(html) && /addEventListener\('focusout'/.test(html) && /visualViewport\.addEventListener\('resize'/.test(html));
+  G.document.body = _b; G.document.activeElement = _ae; G.window.scrollTo = _st;
+}
+
 // ── Session names: AI sessions and History edits ─────────────────────────────
 // Henrik, 2026-12-11: "Replacing one days training with an AI override still keeps the name, now I have a LegsA in history
 // with triceps and chest exercises. AI programs should be named AI Custom <insert generated cool name>. Edit history should
@@ -10727,8 +10802,11 @@ console.log('\n── Polestar climate ─────────────�
       check('  …Turn on shows a waiting message while the car answers', /Starting climate…/.test(t.els['ps-modal-body'].innerHTML) && /Waiting for the car/.test(t.els['ps-modal-body'].innerHTML));
       // Henrik, 2026-11-11: "Pressing X here doesnt do anything you have to wait for the response from the car! Rather have it close".
       t.C.psClose(); check('  …X closes the card at once while the car answers', !t.open.has('psModal'));
+      // Henrik, 2026-12-14: "when the car is waiting to start heating up, there should be an animation showing it is waiting for the car ... a normal spinner over the yellow car".
+      check('  …while it waits, a spinner turns over the yellow car in the header, after the card is closed too', /ps-car-off/.test(t.els['hdr-car'].innerHTML) && /class="ps-spin"/.test(t.els['hdr-car'].innerHTML));
+      check('  …the spinner spins, centred over the car', /\.ps-spin\{position:absolute;left:50%;top:50%;margin:-13px 0 0 -13px;animation:psSpin 0\.9s linear infinite;\}/.test(html) && /@keyframes psSpin\{to\{transform:rotate\(360deg\);\}\}/.test(html));
       t.release(); await p;
-      check('  …the start still finishes after closing: the header car turns red', /#e53935/.test(t.els['hdr-car'].innerHTML) && !/ps-warn/.test(t.els['hdr-car'].innerHTML));
+      check('  …the start still finishes after closing: the header car turns red and the spinner stops', /#e53935/.test(t.els['hdr-car'].innerHTML) && !/ps-spin/.test(t.els['hdr-car'].innerHTML) && !/ps-warn/.test(t.els['hdr-car'].innerHTML));
       t.C.psOpenStatus();
       check('  …then says climate is on, for 30 minutes', /Climate is on/.test(t.els['ps-modal-body'].innerHTML) && /warming up for 30 minutes/.test(t.els['ps-modal-body'].innerHTML));
       check('  …the start went to the backend', t.calls.some(c => c.url === 'https://agent/polestar/climate' && c.method === 'POST'));
