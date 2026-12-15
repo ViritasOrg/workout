@@ -924,48 +924,76 @@ console.log('\n── Key functions ──────────────�
   const other = { name: 'Made On The iPad', touchedAt: '2026-12-14T15:00:00.000Z', days: [] };
   const remote = { programs: [old], active_index: 0 };
   const local = { programs: [old, neu], active_index: 1 };
-  const nothing = G._programsOnSync(local, remote, null);
-  check('programs sync: nothing pending → the backend\'s list is taken', nothing.programs.length === 1 && !nothing.keptLocal);
-  const kept = G._programsOnSync(local, remote, '2026-12-14T14:00:01.000Z');
-  check('programs sync: a pending new program is kept, never replaced by the backend\'s older list',
-    kept.keptLocal && kept.programs.map(p => p.name).join('|') === 'Doorframe Too Narrow|AI Custom Leg Day Riot' && kept.active_index === 1);
-  const both = G._programsOnSync(local, { programs: [old, other], active_index: 0 }, '2026-12-14T14:00:01.000Z');
-  check('…and a program another device saved after that is added, not lost', both.programs.map(p => p.name).indexOf('Made On The iPad') === 2);
-  const delOld = G._programsOnSync({ programs: [neu], active_index: 0 }, remote, '2026-12-14T14:00:01.000Z');
-  check('…and a program deleted here (pending) does not come back from the backend', delOld.programs.length === 1 && delOld.programs[0].name === neu.name);
-  check('programs sync: an empty backend with nothing pending changes nothing', G._programsOnSync(local, {}, null) === null);
+  // Henrik, 2026-12-15: "I have a new 3-day program on my iphone but when I use Chrome on my macbook, I only see one
+  // program???" A POST replaces the whole list, so a device with an older list wrote it over the new program.
+  const neuPhone = { name: 'AI Custom Leg Day Riot', days: [{}, {}, {}] }; // made by the old code: no touchedAt
+  const nm = r => r.programs.map(p => p.name).join('|');
+  check('programs sync: the first merge keeps a program only this device has (the phone\'s new program reaches the backend)',
+    nm(G._programsOnSync({ programs: [old, neuPhone], active_index: 1 }, remote, null)) === 'Doorframe Too Narrow|AI Custom Leg Day Riot');
+  const mac = G._programsOnSync({ programs: [old], active_index: 0 }, { programs: [old, neuPhone], active_index: 1 }, null);
+  check('…and a device with the older list takes the new program in, never dropping it (the bug: a stale pending save dropped it)', nm(mac) === 'Doorframe Too Narrow|AI Custom Leg Day Riot');
+  check('…the same once that device has synced before, for a program saved elsewhere since',
+    nm(G._programsOnSync({ programs: [old], active_index: 0 }, { programs: [old, other], active_index: 0 }, '2026-12-14T14:30:00.000Z')) === 'Doorframe Too Narrow|Made On The iPad');
+  check('…a program deleted here since the last sync does not come back from the backend',
+    nm(G._programsOnSync({ programs: [neu], active_index: 0 }, { programs: [old, neu], active_index: 0 }, '2026-12-14T14:30:00.000Z')) === 'AI Custom Leg Day Riot');
+  check('…a program deleted on another device since the last sync goes here too',
+    nm(G._programsOnSync({ programs: [old, neu], active_index: 1 }, { programs: [neu], active_index: 0 }, '2026-12-14T14:30:00.000Z')) === 'AI Custom Leg Day Riot');
+  const edited = Object.assign({}, old, { touchedAt: '2026-12-15T10:00:00.000Z', days: [{}] });
+  const both2 = G._programsOnSync({ programs: [old], active_index: 0 }, { programs: [edited], active_index: 0 }, '2026-12-14T14:30:00.000Z');
+  check('…a program on both sides: the newer edit wins', both2.programs.length === 1 && both2.programs[0].days.length === 1);
+  const act = G._programsOnSync({ programs: [old, neu], active_index: 1 }, { programs: [other, old], active_index: 0 }, null);
+  check('…the active program stays the one this device had active', act.programs[act.active_index].name === 'AI Custom Leg Day Riot');
+  check('programs sync: an empty backend changes nothing here', G._programsOnSync(local, {}, null) === null);
+  const st = [{ name: 'A', days: [] }, { name: 'B', days: [{}], touchedAt: '2026-01-01T00:00:00.000Z' }, { name: 'C', days: [], touchedAt: '2026-01-01T00:00:00.000Z' }];
+  G._stampTouched(st, { programs: [{ name: 'B', days: [], touchedAt: '2026-01-01T00:00:00.000Z' }, { name: 'C', days: [], touchedAt: '2026-01-01T00:00:00.000Z' }] }, 'NOW');
+  check('a save stamps the programs that are new or changed, and leaves the rest', st[0].touchedAt === 'NOW' && st[1].touchedAt === 'NOW' && st[2].touchedAt === '2026-01-01T00:00:00.000Z');
   check('settings sync: a pending key is left out of what the backend overwrites',
     JSON.stringify(G._settingsOnSync({ 'wkt-unit': 'kg', 'wkt-theme': 'dark' }, { 'wkt-unit': { seq: 1, v: 'lb' } })) === '{"wkt-theme":"dark"}');
   // The push and the sync run in their own context: other async blocks in this file change G._programs and G.fetch.
   const _src = fs.readFileSync(htmlPath, 'utf8');
   const _pb = _src.slice(_src.indexOf('var _progSaveSeq=0;'), _src.indexOf('function getActiveProgram(){'));
-  const store = {}; let resp = null, remoteList = null;
-  const S = vm.createContext({console, Promise, JSON, Math, String, Date, parseInt,
+  const store = {}; let resp = null, remoteList = null, posts = 0;
+  const S = vm.createContext({console, Promise, JSON, Math, String, Date, parseInt, Object,
     AGENT_URL: 'https://agent', authHeaders: (x) => Object.assign({}, x || {}),
     getData: (k, d) => (k in store ? JSON.parse(store[k]) || d : d), setData: (k, v) => { store[k] = JSON.stringify(v); },
     _nowStamp: () => new Date().toISOString(), _ensurePrograms: () => false, _endDueTempChanges: () => false,
     rebuildDayGrid() {}, rebuildLogDaySelect() {}, buildProgramSettingsCard() {}, prefillLog() {}, _selectedProgramDay: 1,
     document: {getElementById: () => null},
-    fetch: async (url, opt) => (opt && opt.method === 'POST' ? resp : {ok: true, json: async () => remoteList})});
+    fetch: async (url, opt) => { if (opt && opt.method === 'POST') { posts++; if (resp.ok) remoteList = JSON.parse(opt.body); return resp; }
+      return {ok: true, json: async () => JSON.parse(JSON.stringify(remoteList))}; }});
   vm.runInContext('var _programs=[],_activeProgramIndex=0;' + _pb, S);
   const setProgs = (ps, a) => { S._programs = JSON.parse(JSON.stringify(ps)); S._activeProgramIndex = a; };
   const names = () => S._programs.map(p => p.name).join('|');
+  const rnames = () => remoteList.programs.map(p => p.name).join('|');
   const settle = () => new Promise(r => setImmediate(r));
   return (async () => {
-    setProgs([old, neu], 1); resp = {ok: false, status: 401}; remoteList = remote;
-    S.savePrograms(); await settle();
+    // The phone: a new program from the old code (no touchedAt, nothing pending) and a backend that never got it.
+    setProgs([old, neuPhone], 1); resp = {ok: true, status: 200}; remoteList = { programs: [old], active_index: 0 };
+    await S.syncProgramsFromAgent(); await settle();
+    check('the phone\'s first sync keeps its new program and writes it to the backend', names() === 'Doorframe Too Narrow|AI Custom Leg Day Riot' && rnames() === names(), rnames());
+    check('…and records the exchange', !!S.getData('workout_programs_synced', null));
+    // The Mac: one program and a stale pending save (the old code's path that wrote its list over the phone's).
+    for (const k in store) delete store[k];
+    store.workout_programs_pending = JSON.stringify('2026-12-01T00:00:00.000Z');
+    setProgs([old], 0); const before = posts;
+    await S.syncProgramsFromAgent(); await settle();
+    check('the Mac with the older list now shows the phone\'s program too', names() === 'Doorframe Too Narrow|AI Custom Leg Day Riot', names());
+    check('…and the backend still has both', rnames() === 'Doorframe Too Narrow|AI Custom Leg Day Riot', rnames());
+    // A save on a device with an older list (before its sync ran): the push merges first, never replaces.
+    for (const k in store) delete store[k];
+    setProgs([old], 0); S.savePrograms(); await settle(); await settle();
+    check('a save from a device with an older list does not wipe a program another device added', rnames() === 'Doorframe Too Narrow|AI Custom Leg Day Riot', rnames());
+    // A failed write stays pending and the program is kept.
+    setProgs([old, neu, other], 2); resp = {ok: false, status: 401}; S.savePrograms(); await settle(); await settle();
     check('a failed program push leaves the save pending', !!S.getData('workout_programs_pending', null));
     await S.syncProgramsFromAgent(); await settle();
-    check('the next sync keeps the new program (the bug: it was replaced by the backend\'s older list)', names() === 'Doorframe Too Narrow|AI Custom Leg Day Riot', names());
+    check('the next sync keeps the new program', names().indexOf('Made On The iPad') >= 0, names());
     resp = {ok: true, status: 200}; await S.pushProgramsToAgent();
-    check('an OK answer clears the pending save', S.getData('workout_programs_pending', null) === null);
-    await S.syncProgramsFromAgent(); await settle();
-    check('with nothing pending the sync takes the backend\'s list again', names() === 'Doorframe Too Narrow', names());
-    setProgs([old, neu], 1);
+    check('an OK answer clears the pending save', S.getData('workout_programs_pending', null) === null && rnames().indexOf('Made On The iPad') >= 0);
     const p = S.syncProgramsFromAgent();
-    S._progSaveSeq++; // a save lands (and is answered OK) while the GET is on its way
+    S._progSaveSeq++; setProgs([old], 0); // a save lands while the GET is on its way
     await p; await settle();
-    check('a save made while the sync was fetching is not overwritten by what the fetch brought back', names() === 'Doorframe Too Narrow|AI Custom Leg Day Riot', names());
+    check('a save made while the sync was fetching is not overwritten by what the fetch brought back', names() === 'Doorframe Too Narrow', names());
   })().catch(e => check('programs sync checks ran', false, String(e && e.stack || e)));
 })();
 
@@ -1033,6 +1061,10 @@ console.log('\n── Key functions ──────────────�
   check('the name field has an ✨ AI name button beside it', /id="prog-name-in"[^>]*value="Old Name"/.test(row) && /✨ AI name/.test(row) && /_progAiName\(\)/.test(row) && /display:flex/.test(row), row);
   check('…and the editor shows that row', String(G._renderProgOverlay).includes('_progNameRowHtml(buf.name,_progNameBusy,_progNameErr)'));
   check('…while it asks, the button says so and cannot be tapped twice', /disabled/.test(G._progNameRowHtml('x', true, '')) && /Naming…/.test(G._progNameRowHtml('x', true, '')));
+  // Henrik, 2026-12-15: "Clicking AI Name should show animation while waiting for an Name" (shimmer over the name).
+  check('while it asks, a shimmer sweeps over the Program Name field', /<div class="prog-name-wrap prog-name-shimmer"><input id="prog-name-in"/.test(G._progNameRowHtml('x', true, '')));
+  check('…and no shimmer when it is not asking', !/prog-name-shimmer/.test(G._progNameRowHtml('x', false, '')) && /<div class="prog-name-wrap"><input id="prog-name-in"/.test(G._progNameRowHtml('x', false, '')));
+  check('…the shimmer is an endless sweep across the field', /\.prog-name-wrap\.prog-name-shimmer::after\{[^}]*animation:progNameSweep [^}]*infinite;/.test(html) && /@keyframes progNameSweep\{to\{transform:translateX\(100%\);\}\}/.test(html));
   const err = G._progNameRowHtml('x', false, 'Add your API key first (Settings, Food key)');
   check('a failure says why, readable, with a link to the help page', /Add your API key first/.test(err) && /help\.html#program-ai-name/.test(err) && /font-size:15px/.test(err), err);
   const req = G._progNameReq({ name: 'Mine', goal: 'hypertrophy', days: [{ name: 'Day 1 — Legs', exercises: [{ name: 'Squat' }, { name: '' }] }] }, [{ name: 'Mine' }, { name: 'Swole Patrol' }], 0);
@@ -8116,7 +8148,7 @@ check('…regular, wide, diamond and archer push-ups keep 64%',
   // Henrik, 2026-11-21: "The Save Workout should be bottom of page and not take screen space unless I browse down to it"
   const _saveBarCss = (html.match(/\.log-savebar\{([^}]*)\}/) || [])[1];
   check('Save is the last thing in the Log form, after the exercises, with the progress line',
-    /<div id="structured-log"><\/div>\s*<div class="log-savebar"><button class="btn btn-primary" onclick="saveLog\(\)">SAVE WORKOUT<\/button><div id="log-progress"><\/div><\/div>\s*<\/div>/.test(html));
+    /<div id="structured-log"><\/div>\s*<div class="log-savebar"><div class="log-savebar-row"><button class="btn log-edit-close" onclick="closeLogEdit\(\)">CLOSE<\/button><button class="btn btn-primary" onclick="saveLog\(\)">SAVE WORKOUT<\/button><\/div><div id="log-progress"><\/div><\/div>\s*<\/div>/.test(html));
   check('…and it scrolls with the page: never sticky or fixed over the exercises',
     typeof _saveBarCss === 'string' && !/position\s*:|bottom\s*:|z-index\s*:/.test(_saveBarCss), _saveBarCss);
   check('typing a rep updates the draft AND the progress', String(G.prefillLog).includes('container.oninput=_onLogInput') && String(G._onLogInput).includes('scheduleDraft()') && String(G._onLogInput).includes('_updateLogProgress()'));
@@ -8880,13 +8912,45 @@ check('…regular, wide, diamond and archer push-ups keep 64%',
   G.logs = _keepLogs; delete _idStore['history-list']; delete _idStore['log-session-name'];
 }
 
+// ── Editing a History session is an overlay over Profile → History ───────────
+// Henrik, 2026-12-15: "Editing a History entry takes you into the Log tab and out of profile, not ok, edit is done as an
+// overlay still in Profile->History. Also add a close button next to Save if you don't want to do any changes".
+{
+  console.log('\n── History edit overlay ───────');
+  const vm = require('vm');
+  const a = html.indexOf('function _logEditOpen(){'), b = html.indexOf('function editLog(id){');
+  check('the overlay helpers sit before editLog', a > 0 && b > a);
+  const mk = (id) => { const cls = new Set(); return { id, value: 'x', hidden: false, scrollTop: 50,
+    classList: { add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c) } }; };
+  const els = {}; ['page-log', 'log-edit-id', 'log-session-name', 'log-date', 'log-day'].forEach(id => { els[id] = mk(id); });
+  const body = mk('body'); let prefilled = null;
+  const ctx = vm.createContext({ document: { getElementById: id => els[id] || null, body },
+    prefillLog: d => { prefilled = d; }, _nextTrainingDay: () => 3, _selectedProgramDay: undefined, Date });
+  vm.runInContext(html.slice(a, b), ctx);
+  ctx._openLogEdit();
+  check('EDIT SESSION opens the Log form as an overlay', ctx._logEditOpen() === true && els['page-log'].classList.contains('log-edit-overlay'));
+  check('the page under the overlay is locked from scrolling', body.classList.contains('locked'));
+  check('the overlay opens at its top', els['page-log'].scrollTop === 0);
+  ctx.closeLogEdit();
+  check('CLOSE removes the overlay and unlocks the page', !ctx._logEditOpen() && !body.classList.contains('locked'));
+  check('CLOSE leaves edit mode (no log-edit-id)', els['log-edit-id'].value === '');
+  check('CLOSE hides and clears the session name field', els['log-session-name'].hidden === true && els['log-session-name'].value === '');
+  check('CLOSE puts the Log form back on today and the next day', els['log-date'].value === new Date().toISOString().split('T')[0] && els['log-day'].value === 3 && prefilled === 3);
+  const edit = String(G.editLog);
+  check('editLog opens the overlay', /closeModal\('logDetailModal'\);_openLogEdit\(\);/.test(edit));
+  check('editLog no longer switches to the Log tab', !/_currentPage='log'/.test(edit) && !/tab-btn-log/.test(edit) && !/showPage\('log'/.test(edit));
+  check('a CLOSE button sits next to SAVE WORKOUT', /<div class="log-savebar-row"><button class="btn log-edit-close" onclick="closeLogEdit\(\)">CLOSE<\/button><button class="btn btn-primary" onclick="saveLog\(\)">SAVE WORKOUT<\/button><\/div>/.test(html));
+  check('CLOSE shows only while editing from History', /\.log-savebar-row \.log-edit-close\{display:none;/.test(html) && /#page-log\.log-edit-overlay \.log-edit-close\{display:block;\}/.test(html));
+  check('the overlay covers the screen above the nav, below the modals', /#page-log\.log-edit-overlay\{display:block;position:fixed;inset:0;z-index:150;/.test(html));
+}
+
 // ── Saving a History edit returns to History ─────────────────────────────────
 // Henrik, 2026-12-12: "After I hit Save I am taken to Log training tab, I want to just see the list of sessions in history instead".
 {
   console.log('\n── Save from History edit ───────');
   check('saving an edited History session goes to the History list', G._pageAfterSave(1765400000000) === 'history');
   check('saving a new session stays on Log', G._pageAfterSave(null) === null);
-  check('saveLog opens the page _pageAfterSave names, after the saved alert', /alert\('Workout saved! 💪'\+volMsg\);var _after=_pageAfterSave\(editId\);if\(_after\)showPage\(_after\);/.test(String(G.saveLog)));
+  check('saveLog opens the page _pageAfterSave names, after the saved alert', /alert\('Workout saved! 💪'\+volMsg\);if\(editId&&_logEditOpen\(\)\)\{_endLogEdit\(\);renderHistory\(\);return;\}var _after=_pageAfterSave\(editId\);if\(_after\)showPage\(_after\);/.test(String(G.saveLog)));
   check('History is a page under Profile, so showPage lands there', /profile:\['profile','progress','history'\]/.test(html));
 }
 
@@ -10678,7 +10742,7 @@ setTimeout(() => { check('every async check finished within 30 s', false); _summ
     const after = vm.runInContext('_programs', sandbox);
     check('…when the programs load, a change past its end date is undone and reported for saving', any === true && after[0].days[0].exercises.some(x => x.name === 'Bench Press') && after[0].tempChanges.length === 0);
     vm.runInContext('_programs=__progSaved;', sandbox);
-    check('…and both load paths run it', /_endDueTempChanges\(\)/.test(String(G.initPrograms)) && /_endDueTempChanges\(\)/.test(String(G.syncProgramsFromAgent)));
+    check('…and both load paths run it', /_endDueTempChanges\(\)/.test(String(G.initPrograms)) && /_endDueTempChanges\(\)/.test(String(G._progExchange)) && /_progExchange\(\)/.test(String(G.syncProgramsFromAgent)));
   }
   let p = G._applyAiOps(prog, [op({op: 'remove', days: [1, 3], exercise: 'cable external rotation'})], 1, cat);
   check('AI remove: gone from every day named', p.prog && p.prog.days.every(d => d.exercises.every(x => x.name !== 'Cable External Rotation')));
