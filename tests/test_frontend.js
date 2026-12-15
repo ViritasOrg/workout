@@ -925,28 +925,68 @@ console.log('\n── Key functions ──────────────�
   const remote = { programs: [old], active_index: 0 };
   const local = { programs: [old, neu], active_index: 1 };
   // Henrik, 2026-12-15: "I have a new 3-day program on my iphone but when I use Chrome on my macbook, I only see one
-  // program???" A POST replaces the whole list, so a device with an older list wrote it over the new program.
-  const neuPhone = { name: 'AI Custom Leg Day Riot', days: [{}, {}, {}] }; // made by the old code: no touchedAt
+  // program???", then "Stage on phone build 433 has both programs" while the backend held one. Nothing is dropped for
+  // being missing; only a recorded delete at or after a program's touchedAt removes it.
+  const neuPhone = { name: 'AI Custom Bulgarian Leg Mayhem', days: [{}], touchedAt: '2026-12-15T20:00:00.000Z' };
   const nm = r => r.programs.map(p => p.name).join('|');
-  check('programs sync: the first merge keeps a program only this device has (the phone\'s new program reaches the backend)',
-    nm(G._programsOnSync({ programs: [old, neuPhone], active_index: 1 }, remote, null)) === 'Doorframe Too Narrow|AI Custom Leg Day Riot');
-  const mac = G._programsOnSync({ programs: [old], active_index: 0 }, { programs: [old, neuPhone], active_index: 1 }, null);
-  check('…and a device with the older list takes the new program in, never dropping it (the bug: a stale pending save dropped it)', nm(mac) === 'Doorframe Too Narrow|AI Custom Leg Day Riot');
-  check('…the same once that device has synced before, for a program saved elsewhere since',
-    nm(G._programsOnSync({ programs: [old], active_index: 0 }, { programs: [old, other], active_index: 0 }, '2026-12-14T14:30:00.000Z')) === 'Doorframe Too Narrow|Made On The iPad');
-  check('…a program deleted here since the last sync does not come back from the backend',
-    nm(G._programsOnSync({ programs: [neu], active_index: 0 }, { programs: [old, neu], active_index: 0 }, '2026-12-14T14:30:00.000Z')) === 'AI Custom Leg Day Riot');
-  check('…a program deleted on another device since the last sync goes here too',
-    nm(G._programsOnSync({ programs: [old, neu], active_index: 1 }, { programs: [neu], active_index: 0 }, '2026-12-14T14:30:00.000Z')) === 'AI Custom Leg Day Riot');
+  check('programs sync: a program only this device has is kept and goes to the backend',
+    nm(G._programsOnSync({ programs: [neuPhone, old], active_index: 0 }, remote, [])) === 'AI Custom Bulgarian Leg Mayhem|Doorframe Too Narrow');
+  check('…and a device with the older list takes the new program in',
+    nm(G._programsOnSync({ programs: [old], active_index: 0 }, { programs: [old, neuPhone], active_index: 1 }, [])) === 'Doorframe Too Narrow|AI Custom Bulgarian Leg Mayhem');
+  check('…a program missing from the backend because an older build wiped it is NOT dropped here (the bug in v1.433)',
+    nm(G._programsOnSync({ programs: [neuPhone, old], active_index: 0 }, { programs: [old], active_index: 0 }, [])) === 'AI Custom Bulgarian Leg Mayhem|Doorframe Too Narrow');
+  check('…a program deleted on another device (recorded delete) goes here too',
+    nm(G._programsOnSync({ programs: [old, neu], active_index: 1 }, { programs: [neu], active_index: 0 }, [{ name: old.name, at: '2026-12-15T10:00:00.000Z' }])) === 'AI Custom Leg Day Riot');
+  check('…a program deleted here does not come back from the backend',
+    nm(G._programsOnSync({ programs: [neu], active_index: 0 }, { programs: [old, neu], active_index: 0 }, [{ name: old.name, at: '2026-12-15T10:00:00.000Z' }])) === 'AI Custom Leg Day Riot');
+  check('…a program made again under a deleted name, after the delete, stays',
+    nm(G._programsOnSync({ programs: [Object.assign({}, old, { touchedAt: '2026-12-16T00:00:00.000Z' })], active_index: 0 }, { programs: [], active_index: 0 }, [{ name: old.name, at: '2026-12-15T10:00:00.000Z' }])) === old.name);
   const edited = Object.assign({}, old, { touchedAt: '2026-12-15T10:00:00.000Z', days: [{}] });
-  const both2 = G._programsOnSync({ programs: [old], active_index: 0 }, { programs: [edited], active_index: 0 }, '2026-12-14T14:30:00.000Z');
+  const both2 = G._programsOnSync({ programs: [old], active_index: 0 }, { programs: [edited], active_index: 0 }, []);
   check('…a program on both sides: the newer edit wins', both2.programs.length === 1 && both2.programs[0].days.length === 1);
-  const act = G._programsOnSync({ programs: [old, neu], active_index: 1 }, { programs: [other, old], active_index: 0 }, null);
-  check('…the active program stays the one this device had active', act.programs[act.active_index].name === 'AI Custom Leg Day Riot');
-  check('programs sync: an empty backend changes nothing here', G._programsOnSync(local, {}, null) === null);
+  const act = G._programsOnSync({ programs: [old, neu], active_index: 1 }, { programs: [other, old], active_index: 0 }, []);
+  // Henrik, 2026-12-15: "the short program on the iphone isn't "in use" on the macbook?"
+  check('…with nobody having picked one, the backend\'s program in use is used here too', act.programs[act.active_index].name === 'Made On The iPad');
+  const pickPhone = G._programsOnSync({ programs: [old, Object.assign({}, neuPhone, { activeAt: '2026-12-15T22:30:00.000Z' })], active_index: 1 },
+    { programs: [Object.assign({}, old, { activeAt: '2026-12-15T21:00:00.000Z' }), neuPhone], active_index: 0 }, []);
+  check('…the program picked last on any device is the one in use (the phone\'s pick wins over the older Mac pick)', pickPhone.programs[pickPhone.active_index].name === neuPhone.name);
+  const onMac = G._programsOnSync({ programs: [Object.assign({}, old, { activeAt: '2026-12-15T21:00:00.000Z' }), neuPhone], active_index: 0 },
+    { programs: [old, Object.assign({}, neuPhone, { activeAt: '2026-12-15T22:30:00.000Z' })], active_index: 1 }, []);
+  check('…and the Mac takes the phone\'s newer pick', onMac.programs[onMac.active_index].name === neuPhone.name);
+  const keepPick = G._programsOnSync({ programs: [Object.assign({}, old, { activeAt: '2026-12-15T23:00:00.000Z' })], active_index: 0 },
+    { programs: [Object.assign({}, old, { touchedAt: '2026-12-16T00:00:00.000Z', days: [{}] })], active_index: 0 }, []);
+  check('…a newer edit elsewhere keeps the pick made here', keepPick.programs[0].activeAt === '2026-12-15T23:00:00.000Z' && keepPick.programs[0].days.length === 1);
+  const sa = [{ name: 'A' }, { name: 'B' }];
+  G._stampActive(sa, 1, { programs: [{ name: 'A' }, { name: 'B' }], active_index: 0 }, 'NOW');
+  check('picking another program stamps when it was picked', sa[1].activeAt === 'NOW' && !sa[0].activeAt);
+  const sb = [{ name: 'A' }, { name: 'B', activeAt: 'THEN' }];
+  G._stampActive(sb, 1, { programs: [{ name: 'A' }, { name: 'B' }], active_index: 1 }, 'NOW');
+  check('…and saving without changing the pick leaves it', sb[1].activeAt === 'THEN');
+  check('programs sync: an empty backend keeps this device\'s list', nm(G._programsOnSync(local, {}, [])) === 'Doorframe Too Narrow|AI Custom Leg Day Riot');
   const st = [{ name: 'A', days: [] }, { name: 'B', days: [{}], touchedAt: '2026-01-01T00:00:00.000Z' }, { name: 'C', days: [], touchedAt: '2026-01-01T00:00:00.000Z' }];
-  G._stampTouched(st, { programs: [{ name: 'B', days: [], touchedAt: '2026-01-01T00:00:00.000Z' }, { name: 'C', days: [], touchedAt: '2026-01-01T00:00:00.000Z' }] }, 'NOW');
+  const goneN = G._stampTouched(st, { programs: [{ name: 'B', days: [], touchedAt: '2026-01-01T00:00:00.000Z' }, { name: 'C', days: [], touchedAt: '2026-01-01T00:00:00.000Z' }, { name: 'Renamed Away', days: [] }] }, 'NOW');
   check('a save stamps the programs that are new or changed, and leaves the rest', st[0].touchedAt === 'NOW' && st[1].touchedAt === 'NOW' && st[2].touchedAt === '2026-01-01T00:00:00.000Z');
+  check('…and names every program that left the list', JSON.stringify(goneN) === '[{"name":"Renamed Away"}]');
+  // Henrik, 2026-12-15: "Stop using program name as identification, The two short programs was initially the same but
+  // I renamed it in prod. So each program needs a guid or something to identify them for the apps and backend, not to
+  // be shown to users though"
+  const ren = [{ id: 'p1', name: 'Shirt Ripper Express', days: [], touchedAt: '2026-01-01T00:00:00.000Z' }];
+  const goneR = G._stampTouched(ren, { programs: [{ id: 'p1', name: 'AI Custom Bulgarian Leg Mayhem', days: [], touchedAt: '2026-01-01T00:00:00.000Z' }] }, 'NOW');
+  check('ids: a renamed program is the same program, changed, not a delete', goneR.length === 0 && ren[0].touchedAt === 'NOW');
+  const goneI = G._stampTouched([{ id: 'p2', name: 'Doorframe', days: [] }], { programs: [{ id: 'p1', name: 'Doorframe', days: [] }] }, 'NOW');
+  check('ids: a program deleted and another made under its name is a delete by id', JSON.stringify(goneI) === '[{"id":"p1","name":"Doorframe"}]');
+  const mr = G._programsOnSync({ programs: [{ id: 's', name: 'AI Custom Bulgarian Leg Mayhem', touchedAt: '2026-12-15T21:44:12.594Z' }], active_index: 0 },
+    { programs: [{ id: 's', name: 'Shirt Ripper Express', touchedAt: '2026-12-16T00:00:00.000Z' }], active_index: 0 }, []);
+  check('ids: a program renamed on another device replaces this device\'s copy', nm(mr) === 'Shirt Ripper Express');
+  const md = G._programsOnSync({ programs: [{ id: 'a', name: 'Doorframe', touchedAt: '2026-12-01T00:00:00.000Z' }, { id: 'b', name: 'Doorframe', touchedAt: '2026-12-01T00:00:00.000Z' }], active_index: 0 },
+    {}, [{ id: 'a', name: 'Doorframe', at: '2026-12-10T00:00:00.000Z' }]);
+  check('ids: a delete removes that program only, not another with the same name', md.programs.map(p => p.id).join() === 'b');
+  const ip = [{ name: 'Doorframe' }, { name: 'New One' }, { id: 'x', name: 'A' }, { id: 'x', name: 'Copy of A' }];
+  G._progIds(ip, [{ id: 'd1', name: 'Doorframe' }]);
+  check('ids: a program saved before ids takes the backend\'s id for its name, a new one gets its own, a repeated id is replaced',
+    ip[0].id === 'd1' && /^[0-9a-f]{32}$/.test(ip[1].id) && ip[2].id === 'x' && ip[3].id && ip[3].id !== 'x');
+  const tb = G._progTombs([{ name: 'X', at: '2026-12-10T00:00:00.000Z' }, { name: 'Old', at: '2026-01-01T00:00:00.000Z' }], [{ name: 'X', at: '2026-12-12T00:00:00.000Z' }, { name: 'Y', at: '2026-12-11T00:00:00.000Z' }], '2026-12-15T00:00:00.000Z');
+  check('deleted names from both sides are joined, newest time each, and ones older than 90 days are let go', JSON.stringify(tb) === '[{"name":"X","at":"2026-12-12T00:00:00.000Z"},{"name":"Y","at":"2026-12-11T00:00:00.000Z"}]');
   check('settings sync: a pending key is left out of what the backend overwrites',
     JSON.stringify(G._settingsOnSync({ 'wkt-unit': 'kg', 'wkt-theme': 'dark' }, { 'wkt-unit': { seq: 1, v: 'lb' } })) === '{"wkt-theme":"dark"}');
   // The push and the sync run in their own context: other async blocks in this file change G._programs and G.fetch.
@@ -967,22 +1007,33 @@ console.log('\n── Key functions ──────────────�
   const rnames = () => remoteList.programs.map(p => p.name).join('|');
   const settle = () => new Promise(r => setImmediate(r));
   return (async () => {
-    // The phone: a new program from the old code (no touchedAt, nothing pending) and a backend that never got it.
-    setProgs([old, neuPhone], 1); resp = {ok: true, status: 200}; remoteList = { programs: [old], active_index: 0 };
+    // The phone (staging, v1.433 screenshot): its new program; the backend only has the other one.
+    setProgs([neuPhone, old], 0); resp = {ok: true, status: 200}; remoteList = { programs: [old], active_index: 0 };
     await S.syncProgramsFromAgent(); await settle();
-    check('the phone\'s first sync keeps its new program and writes it to the backend', names() === 'Doorframe Too Narrow|AI Custom Leg Day Riot' && rnames() === names(), rnames());
-    check('…and records the exchange', !!S.getData('workout_programs_synced', null));
-    // The Mac: one program and a stale pending save (the old code's path that wrote its list over the phone's).
+    check('ids: the sync gives every program an id and writes them to the backend', S._programs.every(p => p.id) && remoteList.programs.map(p => p.id).join() === S._programs.map(p => p.id).join());
+    check('the phone\'s sync keeps its new program and writes it to the backend', names() === 'AI Custom Bulgarian Leg Mayhem|Doorframe Too Narrow' && rnames() === names(), rnames());
+    // An older build on another device writes its one-program list over it; the phone's next sync must not lose it.
+    remoteList = { programs: [old], active_index: 0 };
+    await S.syncProgramsFromAgent(); await settle();
+    check('after an older build wiped the backend, the phone still has the program and writes it back', names() === 'AI Custom Bulgarian Leg Mayhem|Doorframe Too Narrow' && rnames() === names(), rnames());
+    // The Mac: one program and a stale pending save.
     for (const k in store) delete store[k];
     store.workout_programs_pending = JSON.stringify('2026-12-01T00:00:00.000Z');
-    setProgs([old], 0); const before = posts;
+    setProgs([old], 0);
     await S.syncProgramsFromAgent(); await settle();
-    check('the Mac with the older list now shows the phone\'s program too', names() === 'Doorframe Too Narrow|AI Custom Leg Day Riot', names());
-    check('…and the backend still has both', rnames() === 'Doorframe Too Narrow|AI Custom Leg Day Riot', rnames());
+    check('the Mac with the older list shows the phone\'s program too', names() === 'Doorframe Too Narrow|AI Custom Bulgarian Leg Mayhem', names());
     // A save on a device with an older list (before its sync ran): the push merges first, never replaces.
     for (const k in store) delete store[k];
     setProgs([old], 0); S.savePrograms(); await settle(); await settle();
-    check('a save from a device with an older list does not wipe a program another device added', rnames() === 'Doorframe Too Narrow|AI Custom Leg Day Riot', rnames());
+    check('a save from a device with an older list does not wipe a program another device added', rnames().indexOf('AI Custom Bulgarian Leg Mayhem') >= 0, rnames());
+    // Deleting on one device removes it everywhere.
+    setProgs([old, neuPhone], 0); S.setData('workout_programs', { programs: S._programs, active_index: 0 });
+    setProgs([old], 0); S.savePrograms(); await settle(); await settle();
+    check('a delete is recorded and the backend drops the program', rnames() === 'Doorframe Too Narrow' && (remoteList.deleted || []).some(d => d.name === 'AI Custom Bulgarian Leg Mayhem'), JSON.stringify(remoteList.deleted));
+    for (const k in store) delete store[k];
+    setProgs([old, neuPhone], 0);
+    await S.syncProgramsFromAgent(); await settle();
+    check('…and another device that still has it drops it on its next sync', names() === 'Doorframe Too Narrow', names());
     // A failed write stays pending and the program is kept.
     setProgs([old, neu, other], 2); resp = {ok: false, status: 401}; S.savePrograms(); await settle(); await settle();
     check('a failed program push leaves the save pending', !!S.getData('workout_programs_pending', null));
