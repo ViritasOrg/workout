@@ -1007,6 +1007,57 @@ console.log('\n── Key functions ──────────────�
   G.alert = sv.alert; G.savePrograms = sv.save; G.closeModal = sv.cm;
 })();
 
+// Henrik, 2026-12-15: "Edit program needs to be able to rearrange days in the program", then "Handle to drag".
+(function(){
+  console.log('\n── Edit program: drag a day to a new place ───────');
+  const h = G._progDayHandleHtml(1, 3);
+  check('each day has a ≡ drag handle that starts the drag for that day', /≡/.test(h) && /_progDragStart\(event,1\)/.test(h) && /touch-action:none/.test(h), h);
+  check('…the handle is big enough to grab (not under 15px)', /font-size:(\d+)px/.test(h) && +h.match(/font-size:(\d+)px/)[1] >= 15);
+  check('…a one-day program has no handle', G._progDayHandleHtml(0, 1) === '');
+  check('…and the editor puts it on every day', String(G._renderProgOverlay).includes('_progDayHandleHtml(di,buf.days.length)'));
+  const days = () => [{ name: 'Day 1 — Legs', exercises: [{ name: 'Squat' }] }, { name: 'Day 2 — Pull', exercises: [] }, { name: 'Day 3 — Push', exercises: [] }, { name: 'Arms', exercises: [] }];
+  const a = G._progMoveDay(days(), 2, 0);
+  check('dragging Day 3 to the top makes it Day 1 and the others follow, renumbered', a.map(d => d.name).join('|') === 'Day 1 — Push|Day 2 — Legs|Day 3 — Pull|Arms', a.map(d => d.name).join('|'));
+  const b = G._progMoveDay(days(), 0, 3);
+  check('dragging Day 1 to the bottom keeps its exercises and a name without a Day prefix is left as it is', b.map(d => d.name).join('|') === 'Day 1 — Pull|Day 2 — Push|Arms|Day 4 — Legs' && b[3].exercises[0].name === 'Squat', b.map(d => d.name).join('|'));
+  check('dropping a day where it was changes nothing', G._progMoveDay(days(), 1, 1).map(d => d.name).join('|') === 'Day 1 — Legs|Day 2 — Pull|Day 3 — Push|Arms');
+  check('the drop place is how many other days sit above the pointer',
+    G._progDropIndex([100, null, 300, 400], 50) === 0 && G._progDropIndex([100, null, 300, 400], 350) === 2 && G._progDropIndex([100, null, 300, 400], 999) === 3);
+  check('a drop keeps the editor where it was scrolled', /var st=d\.body\.scrollTop;[\s\S]*_renderProgOverlay\(\);d\.body\.scrollTop=st/.test(String(G._progDragEnd)));
+})();
+
+// Henrik, 2026-12-15: "if I edit a program I want to either write a name or have AI make a fun one", "button beside the name, real AI".
+(function(){
+  console.log('\n── Edit program: AI name ───────');
+  const row = G._progNameRowHtml('Old Name', false, '');
+  check('the name field has an ✨ AI name button beside it', /id="prog-name-in"[^>]*value="Old Name"/.test(row) && /✨ AI name/.test(row) && /_progAiName\(\)/.test(row) && /display:flex/.test(row), row);
+  check('…and the editor shows that row', String(G._renderProgOverlay).includes('_progNameRowHtml(buf.name,_progNameBusy,_progNameErr)'));
+  check('…while it asks, the button says so and cannot be tapped twice', /disabled/.test(G._progNameRowHtml('x', true, '')) && /Naming…/.test(G._progNameRowHtml('x', true, '')));
+  const err = G._progNameRowHtml('x', false, 'Add your API key first (Settings, Food key)');
+  check('a failure says why, readable, with a link to the help page', /Add your API key first/.test(err) && /help\.html#program-ai-name/.test(err) && /font-size:15px/.test(err), err);
+  const req = G._progNameReq({ name: 'Mine', goal: 'hypertrophy', days: [{ name: 'Day 1 — Legs', exercises: [{ name: 'Squat' }, { name: '' }] }] }, [{ name: 'Mine' }, { name: 'Swole Patrol' }], 0);
+  check('the AI gets the days and exercises, the goal, and every other program\'s name to avoid',
+    JSON.stringify(req) === JSON.stringify({ program: { name: 'Mine', days: [{ name: 'Day 1 — Legs', exercises: ['Squat'] }] }, goal: 'hypertrophy', taken: ['Swole Patrol'] }), JSON.stringify(req));
+  check('the help page explains it', (() => { try { return /id="program-ai-name"[\s\S]*What it means[\s\S]*How to fix it/.test(fs.readFileSync(path.join(__dirname, '..', 'help.html'), 'utf8')); } catch (e) { return false; } })());
+  // The request itself, against a fake server, in a context of its own (other async checks share the app's globals).
+  const _src = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8');
+  const slice = _src.slice(_src.indexOf("var PROG_NAME_HELP="), _src.indexOf("function _progRmDay("));
+  let reply = { ok: true, status: 200, json: async () => ({ name: 'Leg Day Riot' }) }, sent = null;
+  const C = { AGENT_URL: 'https://agent', authHeaders: h => h, _escP: x => String(x), JSON,
+    document: { getElementById: () => null }, fetch: async (u, o) => { sent = { u, body: JSON.parse(o.body) }; return reply; } };
+  vm.createContext(C); vm.runInContext(slice + ';var _progEditBuf={name:"Plain",days:[{name:"Day 1",exercises:[{name:"Squat"}]}]},_programs=[_progEditBuf],_progEditIdx=0;', C);
+  (async () => {
+    await C._progAiName();
+    check('tapping it asks /program-ai/name and puts the AI\'s name in the program', /\/program-ai\/name$/.test(sent.u) && C._progEditBuf.name === 'Leg Day Riot' && !C._progNameBusy && sent.body.program.days[0].exercises[0] === 'Squat');
+    reply = { ok: false, status: 400, json: async () => ({ detail: 'Add your API key first (Settings, Food key)' }) };
+    await C._progAiName();
+    check('a refused request keeps the name and shows the server\'s reason', C._progEditBuf.name === 'Leg Day Riot' && /API key/.test(C._progNameErr));
+    C.fetch = async () => { throw new Error('offline'); };
+    await C._progAiName();
+    check('no connection says so, with what to do', /Could not reach the server/.test(C._progNameErr) && !C._progNameBusy);
+  })().catch(e => check('AI name checks ran', false, String(e && e.stack || e)));
+})();
+
 // Henrik, 2026-12-15: "Also add if prod has latest staging or not, in red if not updated" — the same block in both apps.
 (function(){
   console.log('\n── Deploy: does prod have the latest staging ───────');

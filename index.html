@@ -652,7 +652,7 @@
 const VERSION='1.291';
 // BUILD_NO counts staging builds and is never rewritten by Push to Prod (which resets VERSION to
 // prod's own counter). The What's new card is keyed to it, so its rows show in both apps (2026-11-01).
-const BUILD_NO='1.428';
+const BUILD_NO='1.430';
 const IS_STAGING=(window.location.pathname||'').startsWith('/workout-staging');
 // Backend data namespace, sent as X-App-Id on every call. Staging gets its own so
 // testing here cannot write over production data — before 2026-08-01 both sent no
@@ -2080,9 +2080,9 @@ function _renderProgOverlay(){
     return;
   }
   // Edit mode
-  html+='<div style="margin-bottom:20px;"><div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:8px;">Program Name</div><input id="prog-name-in" type="text" value="'+_escP(buf.name)+'" oninput="_progEditBuf.name=this.value" style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:11px 14px;color:var(--text);font-size:15px;font-weight:600;font-family:var(--font-ui);outline:none;box-sizing:border-box;"></div>';
+  html+='<div style="margin-bottom:20px;"><div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:8px;">Program Name</div>'+_progNameRowHtml(buf.name,_progNameBusy,_progNameErr)+'</div>';
   buf.days.forEach(function(day,di){
-    html+='<div class="prog-day-section"><div class="prog-day-header"><div style="flex:1;">';
+    html+='<div class="prog-day-section"><div class="prog-day-header">'+_progDayHandleHtml(di,buf.days.length)+'<div style="flex:1;">';
     html+='<div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:4px;">Day '+(di+1)+'</div>';
     html+='<input type="text" value="'+_escP(day.name)+'" oninput="_progEditBuf.days['+di+'].name=this.value" style="background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:7px 10px;color:var(--text);font-size:13px;font-weight:600;font-family:var(--font-ui);outline:none;width:100%;box-sizing:border-box;">';
     html+='</div>';
@@ -2129,6 +2129,82 @@ function _renderProgOverlay(){
   html+='</div></div></div>';
   body.innerHTML=html;
   footer.innerHTML='<button onclick="_saveProgEdit()" style="width:100%;background:var(--accent);border:none;color:#000;border-radius:50px;padding:16px 24px;font-size:15px;font-weight:700;cursor:pointer;font-family:var(--font-ui);">Save Program</button>';
+}
+// Henrik, 2026-12-15: "Edit program needs to be able to rearrange days in the program", then "Handle to drag".
+// Each day has a ≡ handle; dragging it moves the day, and a "Day N — " prefix follows the day's new place.
+function _progDayHandleHtml(di,n){
+  if(n<2)return'';
+  return'<span class="prog-day-handle" data-day="'+di+'" onpointerdown="_progDragStart(event,'+di+')" title="Drag to move this day" aria-label="Drag to move Day '+(di+1)+'" style="touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;font-size:26px;line-height:1;color:var(--text);padding:8px 12px 8px 2px;margin-right:4px;align-self:center;flex-shrink:0;">≡</span>';
+}
+function _progMoveDay(days,from,to){
+  if(!days||from===to||from<0||from>=days.length||to<0||to>=days.length)return days;
+  var d=days.splice(from,1)[0];days.splice(to,0,d);
+  days.forEach(function(x,i){if(x&&typeof x.name==='string')x.name=x.name.replace(/^Day \d+(\s*—)/,'Day '+(i+1)+'$1');});
+  return days;
+}
+// mids: the vertical middle of every day section in order, null for the one being dragged.
+// Returns where the dragged day lands: how many of the other days sit above the pointer.
+function _progDropIndex(mids,y){var n=0;(mids||[]).forEach(function(m){if(m!==null&&m<y)n++;});return n;}
+var _progDrag=null;
+function _progDragStart(e,di){
+  var body=document.getElementById('prog-body');if(!body)return;
+  var secs=[].slice.call(body.querySelectorAll('.prog-day-section'));var el=secs[di];if(!el)return;
+  if(e&&e.preventDefault)e.preventDefault();
+  _progDrag={from:di,to:di,y0:e.clientY,st0:body.scrollTop,el:el,secs:secs,body:body,y:e.clientY,timer:null};
+  el.style.position='relative';el.style.zIndex='5';el.style.opacity='0.9';el.style.boxShadow='0 8px 22px rgba(0,0,0,.55)';
+  try{if(e.target&&e.target.setPointerCapture)e.target.setPointerCapture(e.pointerId);}catch(_){}
+  document.addEventListener('pointermove',_progDragMove);document.addEventListener('pointerup',_progDragEnd);document.addEventListener('pointercancel',_progDragEnd);
+  _progDrag.timer=setInterval(_progDragAutoScroll,30);
+}
+function _progDragAutoScroll(){
+  var d=_progDrag;if(!d)return;var r=d.body.getBoundingClientRect();
+  if(d.y<r.top+60)d.body.scrollTop-=12;else if(d.y>r.bottom-60)d.body.scrollTop+=12;else return;
+  _progDragPlace();
+}
+function _progDragMove(e){var d=_progDrag;if(!d)return;if(e&&e.preventDefault)e.preventDefault();d.y=e.clientY;_progDragPlace();}
+function _progDragPlace(){
+  var d=_progDrag;if(!d)return;
+  d.el.style.transform='translateY('+(d.y-d.y0+d.body.scrollTop-d.st0)+'px)';
+  var mids=d.secs.map(function(s){if(s===d.el)return null;var r=s.getBoundingClientRect();return r.top+r.height/2;});
+  d.to=_progDropIndex(mids,d.y);
+  var others=d.secs.filter(function(s){return s!==d.el;});
+  others.forEach(function(s,i){s.style.boxShadow=(i===d.to)?'0 -4px 0 var(--accent)':(d.to===others.length&&i===others.length-1)?'0 4px 0 var(--accent)':'';});
+}
+function _progDragEnd(){
+  var d=_progDrag;if(!d)return;_progDrag=null;
+  document.removeEventListener('pointermove',_progDragMove);document.removeEventListener('pointerup',_progDragEnd);document.removeEventListener('pointercancel',_progDragEnd);
+  if(d.timer)clearInterval(d.timer);
+  d.secs.forEach(function(s){s.style.boxShadow='';s.style.transform='';s.style.opacity='';s.style.zIndex='';});
+  if(d.to===d.from)return;
+  var st=d.body.scrollTop;_progMoveDay(_progEditBuf.days,d.from,d.to);_renderProgOverlay();d.body.scrollTop=st;
+}
+// Henrik, 2026-12-15: "Programs need an AI naming feature, if I edit a program I want to either write a name or have AI
+// make a fun one like the generated ones", then "button beside the name, real AI". ✨ AI name asks POST
+// /program-ai/name (the user's own AI key, as Ask AI) for a fun name that fits the days, never one another program has.
+var PROG_NAME_HELP='help.html#program-ai-name',_progNameBusy=false,_progNameErr='';
+function _progNameRowHtml(name,busy,err){
+  var h='<div id="prog-name-row"><div style="display:flex;gap:8px;align-items:stretch;">';
+  h+='<input id="prog-name-in" type="text" value="'+_escP(name)+'" oninput="_progEditBuf.name=this.value" style="flex:1;min-width:0;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:11px 14px;color:var(--text);font-size:15px;font-weight:600;font-family:var(--font-ui);outline:none;box-sizing:border-box;">';
+  h+='<button id="prog-ai-name" onclick="_progAiName()"'+(busy?' disabled':'')+' style="flex-shrink:0;background:var(--surface2);border:1px solid var(--accent);color:var(--accent);border-radius:8px;padding:0 14px;font-size:15px;font-weight:700;cursor:pointer;font-family:var(--font-ui);white-space:nowrap;">'+(busy?'Naming…':'✨ AI name')+'</button></div>';
+  if(err)h+='<div data-prog-name-err="1" style="margin-top:8px;color:var(--danger);font-size:15px;font-weight:600;line-height:1.4;">'+_escP(err)+' <a href="'+PROG_NAME_HELP+'" onclick="return openHelp(this)" style="color:var(--accent);font-weight:700">What this means</a></div>';
+  return h+'</div>';
+}
+function _progNameReq(buf,programs,idx){
+  var taken=(programs||[]).filter(function(p,i){return i!==idx&&p&&p.name;}).map(function(p){return String(p.name);});
+  return{program:{name:buf.name||'',days:(buf.days||[]).map(function(d){return{name:d.name||'',exercises:(d.exercises||[]).map(function(x){return x.name;}).filter(Boolean)};})},
+    goal:String(buf.goal||(buf.gen&&buf.gen.goal)||''),taken:taken};
+}
+function _progNameRefresh(){var el=document.getElementById('prog-name-row');if(el)el.outerHTML=_progNameRowHtml(_progEditBuf?_progEditBuf.name:'',_progNameBusy,_progNameErr);}
+async function _progAiName(){
+  if(_progNameBusy||!_progEditBuf)return;
+  _progNameBusy=true;_progNameErr='';_progNameRefresh();
+  try{
+    var r=await fetch(AGENT_URL+'/program-ai/name',{method:'POST',headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify(_progNameReq(_progEditBuf,_programs,_progEditIdx))});
+    var j=await r.json().catch(function(){return{};});
+    if(r.ok&&j&&j.name){if(_progEditBuf)_progEditBuf.name=j.name;}
+    else _progNameErr=(j&&typeof j.detail==='string')?j.detail:'The AI name request failed (HTTP '+r.status+'). Tap AI name again, or type a name.';
+  }catch(e){_progNameErr='Could not reach the server. Check your connection and tap AI name again, or type a name.';}
+  _progNameBusy=false;_progNameRefresh();
 }
 function _progRmDay(di){if(_progEditBuf.days.length<=1){alert('Program needs at least 1 day');return;}_progEditBuf.days.splice(di,1);_renderProgOverlay();}
 function _progAddDay(){_progEditBuf.days.push({name:'Day '+(_progEditBuf.days.length+1)+' — New Day',warmup:false,exercises:[{name:'Squat',scheme:'3×10',tag:'strength',sets:'10-10-10',kg:0}]});_renderProgOverlay();}
