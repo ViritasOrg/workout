@@ -969,6 +969,44 @@ console.log('\n── Key functions ──────────────�
   })().catch(e => check('programs sync checks ran', false, String(e && e.stack || e)));
 })();
 
+// Henrik 2026-12-14/15: History → Save to Program adds the session as a new day to a program he picks, or creates a
+// new program; a program can have any number of days.
+(function(){
+  console.log('\n── Save to Program ───────');
+  const log = { id: 77, date: '2026-12-14', name: 'AI Custom Leg Day Riot', exercises: [
+    { name: 'Squat', sets: [{ kg: 100, reps: 8 }, { kg: 110, reps: 6 }, { kg: 0, reps: 0 }] },
+    { name: 'Pull-ups', sets: [{ kg: 0, reps: 10 }, { kg: 0, reps: 9 }] },
+    { name: 'Leg Curl', sets: [{ kg: 40, reps: 0 }] } ] };
+  const d = G._logToProgramDay(log, 4);
+  check('the day is named after the session and numbered as the next day', d.name === 'Day 4 — AI Custom Leg Day Riot', d.name);
+  check('…sets without reps are left out, and an exercise with none is dropped', d.exercises.length === 2 && d.exercises[0].sets.split('-').length === 2, JSON.stringify(d.exercises));
+  check('…the weight is the heaviest lifted', d.exercises[0].kg === 110);
+  check('…a bodyweight exercise keeps 0 kg', d.exercises[1].kg === 0);
+  check('…every exercise is tagged by its reps like any prescription', d.exercises.every(e => ['strength', 'volume', 'rehab'].indexOf(e.tag) >= 0) && /^\d+×\d+/.test(d.exercises[0].scheme), JSON.stringify(d.exercises));
+  const btn = G._saveToProgramBtnHtml(77);
+  check('History detail has a SAVE TO PROGRAM button', /SAVE TO PROGRAM/.test(btn) && /saveToProgramPick\(77\)/.test(btn));
+  check('…and the detail view shows it', String(G.showLogDetail).includes('_saveToProgramBtnHtml(log.id)'));
+  const pick = G._saveToProgramPickHtml(77, [{ name: 'Doorframe', days: [{}, {}, {}, {}, {}, {}, {}] }]);
+  check('the picker lists each program with the day the session becomes, and Create a new program',
+    /Doorframe — add as Day 8/.test(pick) && /saveLogToProgram\(77,0\)/.test(pick) && /Create a new program/.test(pick) && /saveLogToProgram\(77,'new'\)/.test(pick), pick);
+  const sv = { p: vm.runInContext('_programs', sandbox), a: vm.runInContext('_activeProgramIndex', sandbox), logs: vm.runInContext('logs', sandbox), alert: G.alert, save: G.savePrograms, cm: G.closeModal };
+  let saves = 0, said = '';
+  G.savePrograms = () => { saves++; }; G.alert = (m) => { said = m; }; G.closeModal = () => {};
+  sandbox.__stpL = [log]; sandbox.__stpP = [{ name: 'Doorframe', goal: 'hypertrophy', days: [1, 2, 3, 4, 5, 6, 7].map(n => ({ name: 'Day ' + n, exercises: [] })) }];
+  vm.runInContext('logs=__stpL;_programs=__stpP;_activeProgramIndex=0;', sandbox);
+  G.saveLogToProgram(77, 0);
+  const p0 = vm.runInContext('_programs[0]', sandbox);
+  check('picking a 7-day program adds the session as Day 8 (no 7-day cap) and saves to the backend', p0.days.length === 8 && p0.days[7].name === 'Day 8 — AI Custom Leg Day Riot' && saves === 1 && /Day 8/.test(said), said);
+  G.saveLogToProgram(77, 'new');
+  const pn = vm.runInContext('_programs[_programs.length-1]', sandbox);
+  check('Create a new program makes a one-day program named after the session', vm.runInContext('_programs.length', sandbox) === 2 && pn.name === 'AI Custom Leg Day Riot' && pn.days.length === 1 && pn.days[0].name === 'Day 1 — AI Custom Leg Day Riot' && saves === 2);
+  check('…and the active program stays the same', vm.runInContext('_activeProgramIndex', sandbox) === 0);
+  check('the program editor offers Add day at any length', !/buf\.days\.length<7/.test(String(G._renderProgOverlay) + html));
+  sandbox.__stpL = sv.logs; sandbox.__stpP = sv.p; sandbox.__stpA = sv.a;
+  vm.runInContext('logs=__stpL;_programs=__stpP;_activeProgramIndex=__stpA;', sandbox);
+  G.alert = sv.alert; G.savePrograms = sv.save; G.closeModal = sv.cm;
+})();
+
 // Henrik 2026-09-30: "one need to be able to train more than once a day". A second session on
 // the same date is its own log: saveLog no longer offers to overwrite the first, and the two
 // one-time "one log per date" cleanups (which re-ran on every fresh install or wiped cache and
