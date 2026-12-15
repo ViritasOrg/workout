@@ -660,7 +660,7 @@
 const VERSION='1.293';
 // BUILD_NO counts staging builds and is never rewritten by Push to Prod (which resets VERSION to
 // prod's own counter). The What's new card is keyed to it, so its rows show in both apps (2026-11-01).
-const BUILD_NO='1.433';
+const BUILD_NO='1.436';
 const IS_STAGING=(window.location.pathname||'').startsWith('/workout-staging');
 // Backend data namespace, sent as X-App-Id on every call. Staging gets its own so
 // testing here cannot write over production data — before 2026-08-01 both sent no
@@ -1482,49 +1482,90 @@ function initPrograms(){
 // stamp lives in localStorage so it survives closing the app; only an OK answer to the newest save clears it.
 var _progSaveSeq=0;
 // Henrik, 2026-12-15: "why can I not see my new program on an other device? I have a new 3-day program on my iphone but
-// when I use Chrome on my macbook, I only see one program???" The backend stores the whole list and a POST replaces it,
-// so a device with an older list (a stale pending save, or a save before its first sync) wrote that list over the
-// other device's new program. Now every program carries touchedAt (stamped when it is new or changed), and every
-// push first reads the backend and merges by name against this device's last good exchange (workout_programs_synced):
-// a program new or changed on either side since then is kept, one missing on a side since then was deleted there.
-function _progSig(p){var c=Object.assign({},p);delete c.touchedAt;return JSON.stringify(c);}
-// Stamps touchedAt on each program that is new, changed, or never stamped, against the last saved list.
-function _stampTouched(programs,prev,now){var was={};((prev&&prev.programs)||[]).forEach(function(p){if(p&&p.name)was[p.name]=_progSig(p);});
-  (programs||[]).forEach(function(p){if(p&&(!p.touchedAt||was[p.name]!==_progSig(p)))p.touchedAt=now;});}
-function savePrograms(){_progSaveSeq++;_stampTouched(_programs,getData('workout_programs',null),_nowStamp());setData('workout_programs',{programs:_programs,active_index:_activeProgramIndex});setData('workout_programs_pending',_nowStamp());pushProgramsToAgent();}
-// Pure: the merged list. syncedAt is when this device and the backend last agreed (null: never, so nothing is dropped).
-// A program on both sides: the newer touchedAt wins. Only here: kept if touched since syncedAt, else it was deleted
-// on another device. Only on the backend: kept if touched since syncedAt, else it was deleted here. An empty backend
-// changes nothing here (null). The active program stays the one this device had active.
-function _programsOnSync(local,remote,syncedAt){
-  var rp=(remote&&remote.programs)||[],lp=(local&&local.programs)||[];
-  if(!rp.length)return null;
-  var t=function(p){return (p&&p.touchedAt)||'';},rBy={},lBy={},out=[];
-  rp.forEach(function(p){if(p&&p.name)rBy[p.name]=p;});lp.forEach(function(p){if(p&&p.name)lBy[p.name]=p;});
-  lp.forEach(function(p){if(!p||!p.name)return;var r=rBy[p.name];if(r)out.push(t(r)>t(p)?r:p);else if(!syncedAt||t(p)>syncedAt)out.push(p);});
-  rp.forEach(function(r){if(!r||!r.name||lBy[r.name])return;if(!syncedAt||t(r)>syncedAt)out.push(r);});
-  var an=lp[(local&&local.active_index)||0];an=an&&an.name;var ai=-1;out.forEach(function(p,i){if(ai<0&&p.name===an)ai=i;});
-  if(ai<0)ai=lp.length?0:Math.min(remote.active_index||0,Math.max(0,out.length-1));
+// when I use Chrome on my macbook, I only see one program???", then "Stage on phone build 433 has both programs" while
+// the backend held one. A POST replaces the whole list, so a device with an older list (or an older app build) wiped
+// another device's new program, and guessing deletes from what is missing would then drop it on the device that had it.
+// Now nothing is ever dropped for being missing: the lists are merged by each program's hidden id (the newer touchedAt
+// wins), and a program goes only when it is in `deleted` ({id, name, at}, stored next to the list on the backend) with a
+// time at or after its own touchedAt. A save records every program that left the list in workout_programs_deleted.
+var PROG_TOMB_DAYS=90;
+function _progSig(p){var c=Object.assign({},p);delete c.touchedAt;delete c.id;return JSON.stringify(c);}
+// Henrik, 2026-12-15: "Stop using program name as identification ... each program needs a guid or something to identify
+// them for the apps and backend, not to be shown to users though". Every program carries a hidden id; devices, the
+// backend and Copy to Stage match programs by it, so a renamed program stays the same program.
+function _progNewId(){try{if(window.crypto&&crypto.randomUUID)return crypto.randomUUID().replace(/-/g,'');}catch(e){}
+  var h='';for(var i=0;i<32;i++)h+=Math.floor(Math.random()*16).toString(16);return h;}
+// Run only by the sync, once the backend's list is read, so a program never gets an id of its own while the backend
+// already has one for it. Gives each program without an id (or with an id an earlier program already has) one: the id of the same-named program
+// in `pool` that nothing here uses yet (a list saved before ids), else a new one.
+function _progIds(programs,pool){var used={},seen={},by={};(programs||[]).forEach(function(p){if(p&&p.id)used[p.id]=1;});
+  (pool||[]).forEach(function(q){if(q&&q.id&&q.name&&!used[q.id]&&!by[q.name])by[q.name]=q.id;});
+  (programs||[]).forEach(function(p){if(!p)return;if(p.id&&!seen[p.id]){seen[p.id]=1;return;}
+    var id=p.id?null:by[p.name];if(id)delete by[p.name];p.id=id&&!seen[id]?id:_progNewId();seen[p.id]=1;});}
+// One program in two lists: the same id, or the same name while either has none yet.
+function _progSame(a,b){return !!(a&&b&&(a.id&&b.id?a.id===b.id:a.name===b.name));}
+function _progKey(p){return p.id?'id:'+p.id:'name:'+p.name;}
+// Stamps touchedAt on each program that is new, changed, or never stamped, against the last saved list, and returns
+// the programs that left the list (deleted), as {id, name}.
+function _stampTouched(programs,prev,now){var pp=((prev&&prev.programs)||[]).filter(function(p){return p&&(p.id||p.name);}),hit={},gone=[];
+  (programs||[]).forEach(function(p){if(!p)return;var q=null;pp.forEach(function(x,i){if(!q&&!hit[i]&&_progSame(x,p)){q=x;hit[i]=1;}});
+    if(!p.touchedAt||!q||_progSig(q)!==_progSig(p))p.touchedAt=now;});
+  pp.forEach(function(q,i){if(!hit[i])gone.push(q.id?{id:q.id,name:q.name}:{name:q.name});});return gone;}
+// Pure: the union of two {id, name, at} lists (older builds wrote {name, at}), newest time per program, older than
+// PROG_TOMB_DAYS before `now` left out.
+function _progTombs(a,b,now){var by={},cut=new Date(Date.parse(now)-PROG_TOMB_DAYS*86400000).toISOString();
+  (a||[]).concat(b||[]).forEach(function(t){if(!t||!(t.id||t.name)||!t.at||t.at<cut)return;var k=_progKey(t);if(!by[k]||t.at>by[k].at)by[k]=t;});
+  return Object.keys(by).sort().map(function(k){var t=by[k];return t.id?{id:t.id,name:t.name,at:t.at}:{name:t.name,at:t.at};});}
+// Henrik, 2026-12-15: "the short program on the iphone isn't "in use" on the macbook?" Which program is in use is one
+// choice for all devices: picking it stamps activeAt on that program, and the merge makes the newest activeAt the active one.
+function _stampActive(programs,idx,prev,now){var p=(programs||[])[idx];if(!p)return;var pp=prev&&prev.programs,pa=pp&&pp[(prev.active_index)||0];
+  if(!_progSame(pa,p))p.activeAt=now;}
+function savePrograms(){_progSaveSeq++;var now=_nowStamp(),prev=getData('workout_programs',null);
+  _stampActive(_programs,_activeProgramIndex,prev,now);var gone=_stampTouched(_programs,prev,now);
+  if(gone.length)setData('workout_programs_deleted',_progTombs(getData('workout_programs_deleted',[]),gone.map(function(g){g.at=now;return g;}),now));
+  setData('workout_programs',{programs:_programs,active_index:_activeProgramIndex});setData('workout_programs_pending',_nowStamp());pushProgramsToAgent();}
+// Pure: the merged list. Both lists by id, the newer touchedAt winning; a program recorded as deleted (by id; a {name}
+// entry from an older build by name) goes when that delete is at or after its touchedAt. This device's order first,
+// then programs only the backend has. The active program is the one picked last on any device (activeAt).
+function _programsOnSync(local,remote,deleted){
+  var lp=(local&&local.programs)||[],rp=(remote&&remote.programs)||[];
+  var t=function(p){return (p&&p.touchedAt)||'';},del={},rBy={},seen={},out=[];
+  (deleted||[]).forEach(function(d){if(d&&(d.id||d.name)){var k=_progKey(d);if(del[k]==null||d.at>del[k])del[k]=d.at||'';}});
+  rp.forEach(function(p){if(p&&(p.id||p.name))rBy[_progKey(p)]=p;});
+  var gone=function(p){var a=p.id?del['id:'+p.id]:null,b=del['name:'+p.name];return (a!=null&&a>=t(p))||(b!=null&&b>=t(p));};
+  var aAt=function(p){return (p&&p.activeAt)||'';};
+  lp.forEach(function(p){if(!p||!(p.id||p.name))return;var k=_progKey(p);if(seen[k])return;seen[k]=1;var r=rBy[k];var w=r&&t(r)>t(p)?r:p;
+    if(r&&aAt(r)!==aAt(p)){w=Object.assign({},w);w.activeAt=aAt(r)>aAt(p)?r.activeAt:p.activeAt;}if(!gone(w))out.push(w);});
+  rp.forEach(function(r){if(!r||!(r.id||r.name))return;var k=_progKey(r);if(seen[k])return;seen[k]=1;if(!gone(r))out.push(r);});
+  // The program picked last on any device is in use (newest activeAt); with none picked yet, the backend's choice,
+  // else this device's.
+  var ai=-1,best='';out.forEach(function(p,i){if(aAt(p)>best){best=aAt(p);ai=i;}});
+  if(ai<0){var rn=rp[(remote&&remote.active_index)||0];out.forEach(function(p,i){if(ai<0&&_progSame(p,rn))ai=i;});}
+  if(ai<0){var an=lp[(local&&local.active_index)||0];out.forEach(function(p,i){if(ai<0&&_progSame(p,an))ai=i;});}
+  if(ai<0)ai=0;
   return{programs:out,active_index:ai};
 }
 // Reads the backend, merges, applies the result here and writes it back when the backend's copy differs. A save made
 // while the read was on its way runs its own exchange, so this one stops. Returns true once the backend holds the list.
 async function _progExchange(){
-  var seq=_progSaveSeq,stamp=getData('workout_programs_pending',null),at=_nowStamp();
+  var seq=_progSaveSeq,stamp=getData('workout_programs_pending',null),now=_nowStamp();
   const g=await fetch(AGENT_URL+'/workout-programs',{headers:authHeaders()});
   if(!g||!g.ok)return false;
-  const remote=await g.json();
+  const remote=(await g.json())||{};
   if(seq!==_progSaveSeq)return false;
-  var keep=_programsOnSync({programs:_programs,active_index:_activeProgramIndex},remote,getData('workout_programs_synced',null));
-  if(keep){_programs=keep.programs;_activeProgramIndex=keep.active_index;}
+  var tombs=_progTombs(getData('workout_programs_deleted',[]),remote.deleted,now);
+  // A list saved before ids: each side takes the other's id for the same-named program.
+  _progIds(_programs,remote.programs);if(Array.isArray(remote.programs))_progIds(remote.programs,_programs);
+  var keep=_programsOnSync({programs:_programs,active_index:_activeProgramIndex},remote,tombs);
+  _programs=keep.programs;_activeProgramIndex=keep.active_index;
   _ensurePrograms();_endDueTempChanges();
-  setData('workout_programs',{programs:_programs,active_index:_activeProgramIndex});
-  var body={programs:_programs,active_index:_activeProgramIndex},ok=true;
-  if(JSON.stringify(body)!==JSON.stringify({programs:(remote&&remote.programs)||[],active_index:(remote&&remote.active_index)||0})){
+  setData('workout_programs',{programs:_programs,active_index:_activeProgramIndex});setData('workout_programs_deleted',tombs);
+  var body={programs:_programs,active_index:_activeProgramIndex,deleted:tombs},ok=true;
+  if(JSON.stringify(body)!==JSON.stringify({programs:remote.programs||[],active_index:remote.active_index||0,deleted:remote.deleted||[]})){
     const r=await fetch(AGENT_URL+'/workout-programs',{method:'POST',headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify(body)});
     ok=!!(r&&r.ok);
   }
-  if(ok){setData('workout_programs_synced',at);if(getData('workout_programs_pending',null)===stamp)setData('workout_programs_pending',null);}
+  if(ok&&getData('workout_programs_pending',null)===stamp)setData('workout_programs_pending',null);
   return ok;
 }
 async function pushProgramsToAgent(){try{var ok=await _progExchange();_progRefreshUi();return ok;}catch(e){return false;}}
