@@ -86,6 +86,18 @@
 <li>Tap <b>Save</b> again.</li>
 </ol>
 </section>
+<section id="prod-behind">
+<h2>Deploy: "Prod is not updated" in red</h2>
+<h3>What it means</h3>
+<p>The live app (prod) was last updated from an older staging build than the one you are looking at. Changes made in staging since then are not in the app you use day to day.</p>
+<h3>What happens if you ignore it</h3>
+<p>Prod keeps running the older build: fixes and features already on staging stay missing there until the next push.</p>
+<h3>How to fix it</h3>
+<ol>
+<li>Open More → Settings → Deploy in the staging app.</li>
+<li>Tap <b>Push to Prod</b> and wait for the steps to finish. The line turns green: "Prod has the latest staging".</li>
+</ol>
+</section>
 </main>
 </body>
 </html>

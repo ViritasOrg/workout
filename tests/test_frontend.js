@@ -1007,6 +1007,22 @@ console.log('\n── Key functions ──────────────�
   G.alert = sv.alert; G.savePrograms = sv.save; G.closeModal = sv.cm;
 })();
 
+// Henrik, 2026-12-15: "Also add if prod has latest staging or not, in red if not updated" — the same block in both apps.
+(function(){
+  console.log('\n── Deploy: does prod have the latest staging ───────');
+  const behind = G._prodStagingHtml('1.289', '1.425', '1.427');
+  check('prod on an older staging build: a red line says it is not updated, with the fix and a link to why',
+    /data-prod-behind="1"/.test(behind) && /#ef4444/.test(behind) && /it has staging v1\.425, staging is on v1\.427/.test(behind) && /Push to Prod/.test(behind) && /help\.html#prod-behind/.test(behind), behind);
+  const cur = G._prodStagingHtml('1.290', '1.427', '1.427');
+  check('prod on this staging build: a green line says it has the latest', /data-prod-current="1"/.test(cur) && /#22c55e/.test(cur) && !/data-prod-behind/.test(cur));
+  check('unknown which build prod carries: no red, no green, says when it will show', !/data-prod-behind|data-prod-current/.test(G._prodStagingHtml('1.290', null, '1.427')));
+  check('the build prod carries comes from its staging-version.json', G._prodFromStaging({ version: '1.427' }, null, '1.290') === '1.427');
+  check('…else from a successful push this device watched land on the version prod runs', G._prodFromStaging(null, { conclusion: 'success', stagingVer: '1.426', prodVer: '1.290' }, '1.290') === '1.426');
+  check('…never from a push prod has since moved on from', G._prodFromStaging(null, { conclusion: 'success', stagingVer: '1.420', prodVer: '1.285' }, '1.290') === null);
+  check('the Deploy card shows the prod line even before any push is recorded here', String(G.buildLastPushDropdown).includes("if(!rec){el.innerHTML='<div id=\"push-to-prod-live\""));
+  check('the help page explains the red line', /<section id="prod-behind">[\s\S]*What it means[\s\S]*What happens if you ignore it[\s\S]*How to fix it/.test(fs.readFileSync(path.join(__dirname, '../help.html'), 'utf8')));
+})();
+
 // Henrik 2026-09-30: "one need to be able to train more than once a day". A second session on
 // the same date is its own log: saveLog no longer offers to overwrite the first, and the two
 // one-time "one log per date" cleanups (which re-ran on every fresh install or wiped cache and
@@ -1873,18 +1889,16 @@ console.log('\n── pollPromoteStatus error states ─────────
 // Regression: previously attempt>60 caused a silent return with no UI feedback.
 // Now: timeout shows red error and re-enables button; 5 consecutive network
 // errors also show red and re-enable the button.
-check('pollPromoteStatus times out at attempt>100 (not 60 or 200)',
-  rawScript.includes('attempt>100') && !rawScript.includes('attempt>60'));
-check('pollPromoteStatus re-enables button on timeout',
-  /attempt>100\b[^}]*btn\.disabled=false/.test(rawScript));
-// The red now comes from _recordPushFailure, which both renders it and PERSISTS the
-// failure (2026-08-27) — the timeout path hands off to it instead of writing its own markup.
-check('pollPromoteStatus reports the timeout through the persisting failure path',
-  rawScript.slice(rawScript.indexOf('attempt>100'), rawScript.indexOf('attempt>100')+400).includes('_recordPushFailure'));
+// Henrik, 2026-12-15: "I want the workout app to have the same deploy fedback as the peptide tracker". The wait is
+// budgeted in time like Peptide Tracker's (prod CI alone outlasts 5 minutes), and a push it stops watching is recorded
+// as its own outcome, not as a failure.
+check('the promote poller waits longer than the workflow takes (25 min, not 100 attempts)',
+  /_PROMOTE_WAIT_MS=25\*60\*1000/.test(rawScript) && /Date\.now\(\)-startedAt>_PROMOTE_WAIT_MS/.test(rawScript) && !rawScript.includes('attempt>100'));
+check('…re-enables the button and records the push it stopped watching',
+  /_PROMOTE_WAIT_MS\)\{[^}]*btn\.disabled=false/.test(rawScript) && String(G.pollPromoteStatus).includes("saveAbandonedPush(_stagingVer,null,'timeout')"));
+check('…and says the push may still land, with a link to Actions', rawScript.includes('Still running after 25 min'));
 check('…and that path renders in red (#ef4444)',
   String(G._recordPushFailure || '').includes('ef4444'));
-check('pollPromoteStatus includes "Timed out" message',
-  rawScript.includes('Timed out'));
 check('pollPromoteStatus resets _pollErrs=0 on successful response',
   rawScript.includes('_pollErrs=0') && rawScript.includes('.then(data=>{_pollErrs=0'));
 check('pollPromoteStatus shows red after 5 consecutive errors (_pollErrs>=5)',
@@ -6467,7 +6481,7 @@ console.log('\n── Push to Prod failures persist ─────────�
     check('a rejected dispatch persists its error',
       String(G.pushToProd || '').includes("_recordPushFailure('Failed',e.message,statusEl)"));
     const poll = String(G.pollPromoteStatus || '');
-    check('a timeout persists its error', poll.includes("_recordPushFailure('Timed out"));
+    check('a timeout is recorded as a push it stopped watching', poll.includes("saveAbandonedPush("));
     check('a lost connection persists its error', poll.includes("_recordPushFailure('Connection lost'"));
     check('no failure path writes throwaway text into the status element any more',
       !/statusEl\.textContent='Failed: '/.test(rawScript));
