@@ -1150,6 +1150,10 @@ console.log('\n── Key functions ──────────────�
   const cur = G._prodStagingHtml('1.290', '1.427', '1.427');
   check('prod on this staging build: a green line says it has the latest', /data-prod-current="1"/.test(cur) && /#22c55e/.test(cur) && !/data-prod-behind/.test(cur));
   check('unknown which build prod carries: no red, no green, says when it will show', !/data-prod-behind|data-prod-current/.test(G._prodStagingHtml('1.290', null, '1.427')));
+  // Henrik, 2026-12-16: a phone on v1.435 showed red "Prod is not updated: it has staging v1.436"; this app was behind.
+  const ahead = G._prodStagingHtml('1.294', '1.436', '1.435');
+  check('prod built from a newer staging than this app: not red, says this app needs updating', !/data-prod-behind/.test(ahead) && /data-prod-current="1"/.test(ahead) && /data-app-behind="1"/.test(ahead) && /This app is on v1\.435, staging is on v1\.436/.test(ahead) && /help\.html#app-behind/.test(ahead), ahead);
+  check('versions compare as numbers, not text', G._verCmp('1.10', '1.9') > 0 && G._verCmp('1.436', '1.436') === 0);
   check('the build prod carries comes from its staging-version.json', G._prodFromStaging({ version: '1.427' }, null, '1.290') === '1.427');
   check('…else from a successful push this device watched land on the version prod runs', G._prodFromStaging(null, { conclusion: 'success', stagingVer: '1.426', prodVer: '1.290' }, '1.290') === '1.426');
   check('…never from a push prod has since moved on from', G._prodFromStaging(null, { conclusion: 'success', stagingVer: '1.420', prodVer: '1.285' }, '1.290') === null);
