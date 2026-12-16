@@ -86,6 +86,18 @@
 <li>Tap <b>Save</b> again.</li>
 </ol>
 </section>
+<section id="app-behind">
+<h2>Deploy: "This app is on vX, staging is on vY"</h2>
+<h3>What it means</h3>
+<p>Prod was updated from a newer staging build than the one this app is running. Prod is fine; this copy of the staging app has not loaded the newest build yet.</p>
+<h3>What happens if you ignore it</h3>
+<p>This app keeps running the older build, and a Push to Prod from here would promote staging as it is now, which prod already has.</p>
+<h3>How to fix it</h3>
+<ol>
+<li>Close the app fully (swipe it away) and open it again, or tap <b>Check</b> next to Version in Settings.</li>
+<li>The line goes away and Deploy shows "Prod has the latest staging".</li>
+</ol>
+</section>
 <section id="prod-behind">
 <h2>Deploy: "Prod is not updated" in red</h2>
 <h3>What it means</h3>

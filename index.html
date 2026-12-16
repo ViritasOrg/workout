@@ -660,7 +660,7 @@
 const VERSION='1.294';
 // BUILD_NO counts staging builds and is never rewritten by Push to Prod (which resets VERSION to
 // prod's own counter). The What's new card is keyed to it, so its rows show in both apps (2026-11-01).
-const BUILD_NO='1.436';
+const BUILD_NO='1.437';
 const IS_STAGING=(window.location.pathname||'').startsWith('/workout-staging');
 // Backend data namespace, sent as X-App-Id on every call. Staging gets its own so
 // testing here cannot write over production data — before 2026-08-01 both sent no
@@ -4949,9 +4949,14 @@ function _promoteStatusError(detail,el){if(!el)return;var d=String(detail||'no r
 // prod has latest staging or not, in red if not updated". Prod keeps its own version number, so the promotion writes the
 // staging version.json it carried to prod as staging-version.json; that is compared with this build's VERSION. Same block in
 // Peptide Tracker and Workout (keep them on par).
+// Henrik, 2026-12-16: a phone a build behind said "Prod is not updated: it has staging" the newer build; prod was right, this
+// app was behind. A prod built from a newer staging than this build says so, and that this app needs updating.
+function _verCmp(a,b){var x=String(a).split('.'),y=String(b).split('.');for(var i=0;i<Math.max(x.length,y.length);i++){var d=(parseInt(x[i],10)||0)-(parseInt(y[i],10)||0);if(d)return d<0?-1:1;}return 0;}
 function _prodStagingHtml(live,prodFrom,staged){
   var h='<span style="color:#22c55e;font-weight:700">✓</span> Prod is running <b>v'+live+'</b>'+(staged?(' · staging is on <b>v'+staged+'</b>'):'');
-  if(prodFrom&&staged&&prodFrom===staged)h+='<div data-prod-current="1" style="color:#22c55e;font-weight:700;margin-top:4px">✓ Prod has the latest staging (v'+staged+')</div>';
+  if(prodFrom&&staged&&_verCmp(prodFrom,staged)>0)h+='<div data-prod-current="1" style="color:#22c55e;font-weight:700;margin-top:4px">✓ Prod has the latest staging (v'+prodFrom+')</div>'
+    +'<div data-app-behind="1" style="color:#f59e0b;font-weight:700;margin-top:4px">This app is on v'+staged+', staging is on v'+prodFrom+'. Close and reopen the app to update it. <a href="help.html#app-behind" target="_blank" style="color:#f59e0b">Why?</a></div>';
+  else if(prodFrom&&staged&&prodFrom===staged)h+='<div data-prod-current="1" style="color:#22c55e;font-weight:700;margin-top:4px">✓ Prod has the latest staging (v'+staged+')</div>';
   else if(prodFrom&&staged)h+='<div data-prod-behind="1" style="color:#ef4444;font-weight:700;margin-top:4px">✗ Prod is not updated: it has staging v'+prodFrom+', staging is on v'+staged+'. Tap Push to Prod to update it. <a href="help.html#prod-behind" target="_blank" style="color:#ef4444">Why?</a></div>';
   else if(staged)h+='<div style="color:var(--muted);margin-top:4px">Which staging build prod has shows after the next push.</div>';
   return h;}
