@@ -866,7 +866,7 @@ console.log('\n── Key functions ──────────────�
     check('a successful upload says nothing', err === '' && alerts.length === 2, String(err));
     G.alert = sv.alert;
   });
-  check('saveLog uploads through the reporting path', /_logStartedAt=null;_pushSavedLog\(newLog\);/.test(html));
+  check('saveLog uploads through the reporting path', /_afterLogSaved\(newLog,editId\);_pushSavedLog\(newLog\);/.test(html));
 })();
 
 // Henrik 2026-09-30, at the gym: "updating the PWA build wiped my progress from Log ... I want
@@ -910,8 +910,9 @@ console.log('\n── Key functions ──────────────�
   // Structural: the only deletes left are the one after a confirmed upload and the one when
   // the backend's log list already holds the saved workout.
   const callers = (html.match(/clearDraft\(\)/g) || []).length;
-  check('draft deletion happens only after the log is safely on the backend', callers === 3, 'clearDraft() occurrences: ' + callers);
-  check('saveLog marks the draft saved instead of deleting it', /_markDraftSaved\(newLog\.id\);_logStartedAt=null;_pushSavedLog\(newLog\)/.test(html));
+  // The fourth: Henrik's own REMOVE, only after he confirms (2026-12-16).
+  check('draft deletion happens only after the log is safely on the backend, or when Henrik confirms REMOVE', callers === 4 && /function removeLogDraft\(\)\{if\(_logEditOpen\(\)\)return false;if\(!confirm\(REMOVE_LOG_ASK\)\)return false;clearDraft\(\);/.test(html), 'clearDraft() occurrences: ' + callers);
+  check('saveLog marks the draft saved instead of deleting it', /_afterLogSaved\(newLog,editId\);_pushSavedLog\(newLog\)/.test(html) && /function _afterLogSaved\(log,editId\)\{if\(editId\)return false;_markDraftSaved\(log\.id\);_logStartedAt=null;/.test(html));
   check('the Log page opens on the in-progress workout\'s day', /var _ad=_activeDraft\(\);if\(_ad\)\{var _adn=parseInt\(_ad\.day\)/.test(html));
 })();
 
@@ -8203,7 +8204,7 @@ check('…regular, wide, diamond and archer push-ups keep 64%',
   // Henrik, 2026-11-21: "The Save Workout should be bottom of page and not take screen space unless I browse down to it"
   const _saveBarCss = (html.match(/\.log-savebar\{([^}]*)\}/) || [])[1];
   check('Save is the last thing in the Log form, after the exercises, with the progress line',
-    /<div id="structured-log"><\/div>\s*<div class="log-savebar"><div class="log-savebar-row"><button class="btn log-edit-close" onclick="closeLogEdit\(\)">CLOSE<\/button><button class="btn btn-primary" onclick="saveLog\(\)">SAVE WORKOUT<\/button><\/div><div id="log-progress"><\/div><\/div>\s*<\/div>/.test(html));
+    /<div id="structured-log"><\/div>\s*<div class="log-savebar"><div class="log-savebar-row"><button class="btn log-edit-close" onclick="closeLogEdit\(\)">CLOSE<\/button><button class="btn log-remove" onclick="removeLogDraft\(\)">REMOVE<\/button><button class="btn btn-primary" onclick="saveLog\(\)">SAVE WORKOUT<\/button><\/div><div id="log-progress"><\/div><\/div>\s*<\/div>/.test(html));
   check('…and it scrolls with the page: never sticky or fixed over the exercises',
     typeof _saveBarCss === 'string' && !/position\s*:|bottom\s*:|z-index\s*:/.test(_saveBarCss), _saveBarCss);
   check('typing a rep updates the draft AND the progress', String(G.prefillLog).includes('container.oninput=_onLogInput') && String(G._onLogInput).includes('scheduleDraft()') && String(G._onLogInput).includes('_updateLogProgress()'));
@@ -8912,6 +8913,46 @@ check('…regular, wide, diamond and archer push-ups keep 64%',
   sandbox.openModal = _om; G.logs = _keep; sandbox.addSetToCard = _prevAdd; G.document.getElementById = _gid;
 }
 
+// ── A History edit never becomes the workout in progress ──────────────────────
+// Henrik, 2026-12-16: "Why do I have a half filled Log appearing in app?" The 15 Dec session came back as a draft
+// started at 22:19 EET: editing it in History had saved it as the workout in progress.
+{
+  console.log('\n── History edit and the draft ───────');
+  const _src2 = fs.readFileSync(htmlPath, 'utf8');
+  const _sd = _src2.slice(_src2.indexOf('function _logEditOpen(){'), _src2.indexOf('\n', _src2.indexOf('function _logEditOpen(){')));
+  const _fn = _src2.slice(_src2.indexOf('function saveDraft(){'), _src2.indexOf('\n', _src2.indexOf('function saveDraft(){')));
+  let editing = true; const wrote = [];
+  const D = vm.createContext({ setData: (k, v) => wrote.push(k), _draftNet: () => wrote.push('net'), _hurryPct: 100, _hurryMode: '', _deloadActive: false,
+    unitLabel: () => 'kg', _oneOffFor: () => null, _logStartedAt: null, Date, Array, parseInt, parseFloat, String,
+    document: { getElementById: id => id === 'page-log' ? { classList: { contains: () => editing } }
+      : id === 'structured-log' ? { querySelectorAll: sel => /reps/.test(sel) ? [{ value: '12' }] : [] } : { value: id === 'log-day' ? '3' : '2026-12-15' } } });
+  vm.runInContext(_sd + '\n' + _fn, D);
+  D.saveDraft();
+  check('history edit: typing in or leaving a History edit saves no draft', wrote.length === 0 && D._logStartedAt === null, wrote.join());
+  const _als = _src2.slice(_src2.indexOf('function _afterLogSaved('), _src2.indexOf('\n', _src2.indexOf('function _afterLogSaved(')));
+  const marked = []; const A = vm.createContext({ _markDraftSaved: id => marked.push(id), _logStartedAt: '2026-12-16T13:00:00.000Z' });
+  vm.runInContext(_als, A);
+  A._afterLogSaved({ id: 1797345179155 }, 1797345179155);
+  check('history edit: saving it leaves the workout in progress and its start time alone', marked.length === 0 && A._logStartedAt === '2026-12-16T13:00:00.000Z');
+  A._afterLogSaved({ id: 42 }, null);
+  check('…while saving the workout in progress marks it saved and ends its timer', marked.join() === '42' && A._logStartedAt === null);
+  // Henrik, 2026-12-16: "Can we add a remove log button that has an extra "are you sure" step"
+  const _rl = _src2.slice(_src2.indexOf("var REMOVE_LOG_ASK="), _src2.indexOf('function clearDraft(){'));
+  const calls = []; let answer = false; let inEdit = false;
+  const R = vm.createContext({ confirm: q => { calls.push('ask:' + q); return answer; }, clearDraft: () => calls.push('clear'), prefillLog: d => calls.push('fresh:' + d),
+    _logEditOpen: () => inEdit, _selectedProgramDay: 2, _logStartedAt: 'T', document: { getElementById: () => ({ value: '3' }) } });
+  vm.runInContext(_rl, R);
+  R.removeLogDraft();
+  check('remove log: asks first, and Cancel keeps the workout', calls.length === 1 && /Remove this workout in progress\?/.test(calls[0]) && /all your devices/.test(calls[0]) && R._logStartedAt === 'T', calls.join('|'));
+  calls.length = 0; answer = true; R.removeLogDraft();
+  check('remove log: confirmed, it deletes the draft everywhere and opens a fresh form for the day', calls.join('|').replace(/^ask:[^|]*\|/, '') === 'clear|fresh:3' && R._logStartedAt === null, calls.join('|'));
+  calls.length = 0; inEdit = true; R.removeLogDraft();
+  check('remove log: never in a History edit', calls.length === 0);
+  check('remove log: REMOVE sits beside SAVE WORKOUT and is hidden in a History edit', /<button class="btn log-remove" onclick="removeLogDraft\(\)">REMOVE<\/button><button class="btn btn-primary" onclick="saveLog\(\)">SAVE WORKOUT<\/button>/.test(_src2) && /#page-log\.log-edit-overlay \.log-remove\{display:none;\}/.test(_src2));
+  editing = false; D.saveDraft();
+  check('…while the workout in progress is still saved as before', wrote.indexOf('wkt-draft') >= 0, wrote.join());
+}
+
 // ── The bottom bar and the iOS keyboard ──────────────────────────────────────
 // Henrik, 2026-12-14 (screenshot of the bar mid-screen): "Sometimes menu bar follows scroll".
 {
@@ -8930,6 +8971,12 @@ check('…regular, wide, diamond and archer push-ups keep 64%',
   check('…with no scroll when the keyboard was not up', scrolled === 1);
   check('…the stylesheet hides the bar only then', /body\.kb-open \.navbar\{display:none;\}/.test(html));
   check('…wired to focus moving and the screen resizing', /addEventListener\('focusin',_kbSync\)/.test(html) && /addEventListener\('focusout'/.test(html) && /visualViewport\.addEventListener\('resize'/.test(html));
+  // Henrik, 2026-12-16: "Bottom tab bar menu scrolls with page again, pls make sure to fix this regression properly this time"
+  check('bar pin: iOS left the layout short (visible area reaches 300px lower): the bar moves down by that', G._navGap({height: 844, offsetTop: 0, scale: 1}, 544) === 300);
+  check('bar pin: the visible area scrolled inside a taller layout: the bar moves up to its bottom', G._navGap({height: 500, offsetTop: 100, scale: 1}, 844) === -244);
+  check('bar pin: no gap (normal case) leaves the bar where CSS puts it', G._navGap({height: 844, offsetTop: 0, scale: 1}, 844) === 0 && G._navGap({height: 844.4, offsetTop: 0, scale: 1}, 844) === 0);
+  check('bar pin: pinch zoom and no visualViewport leave it alone', G._navGap({height: 400, offsetTop: 0, scale: 2}, 844) === 0 && G._navGap(null, 844) === 0);
+  check('bar pin: runs when the visible area resizes or scrolls and when the page scrolls', /visualViewport\.addEventListener\('scroll',_navPin\)/.test(html) && /addEventListener\('scroll',_navPin/.test(html) && /_navPin\(\);setTimeout\(_navPin,120\)/.test(html));
   G.document.body = _b; G.document.activeElement = _ae; G.window.scrollTo = _st;
 }
 
@@ -8994,7 +9041,7 @@ check('…regular, wide, diamond and archer push-ups keep 64%',
   const edit = String(G.editLog);
   check('editLog opens the overlay', /closeModal\('logDetailModal'\);_openLogEdit\(\);/.test(edit));
   check('editLog no longer switches to the Log tab', !/_currentPage='log'/.test(edit) && !/tab-btn-log/.test(edit) && !/showPage\('log'/.test(edit));
-  check('a CLOSE button sits next to SAVE WORKOUT', /<div class="log-savebar-row"><button class="btn log-edit-close" onclick="closeLogEdit\(\)">CLOSE<\/button><button class="btn btn-primary" onclick="saveLog\(\)">SAVE WORKOUT<\/button><\/div>/.test(html));
+  check('a CLOSE button sits next to SAVE WORKOUT', /<div class="log-savebar-row"><button class="btn log-edit-close" onclick="closeLogEdit\(\)">CLOSE<\/button><button class="btn log-remove" onclick="removeLogDraft\(\)">REMOVE<\/button><button class="btn btn-primary" onclick="saveLog\(\)">SAVE WORKOUT<\/button><\/div>/.test(html) && /#page-log\.log-edit-overlay \.log-remove\{display:none;\}/.test(html));
   check('CLOSE shows only while editing from History', /\.log-savebar-row \.log-edit-close\{display:none;/.test(html) && /#page-log\.log-edit-overlay \.log-edit-close\{display:block;\}/.test(html));
   check('the overlay covers the screen above the nav, below the modals', /#page-log\.log-edit-overlay\{display:block;position:fixed;inset:0;z-index:150;/.test(html));
 }
