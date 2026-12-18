@@ -1,7 +1,7 @@
 # Workout App — Claude Instructions
 
-<!-- BEGIN ORG-WIDE RULES v31. Canonical copy: ViritasOrg/claude-agent-backend docs/org-rules.md. Edit it there; the Sync org rules workflow opens the PRs that copy this block into every other ViritasOrg repo, and the daily drift check reports any copy that differs. -->
-## Org-wide rules: every ViritasOrg repo (canonical v31, 2026-12-05)
+<!-- BEGIN ORG-WIDE RULES v32. Canonical copy: ViritasOrg/claude-agent-backend docs/org-rules.md. Edit it there; the Sync org rules workflow opens the PRs that copy this block into every other ViritasOrg repo, and the daily drift check reports any copy that differs. -->
+## Org-wide rules: every ViritasOrg repo (canonical v32, 2026-12-18)
 
 Identical in every repo's `CLAUDE.md` under `ViritasOrg`; the rest of each file adds repo-specific rules. If one seems to contradict this block, say so to Henrik instead of picking one. They bind every session, whatever started it (Claude Code, claude.ai, a Project, a scheduled task, an agent). The quote and incident behind each rule: https://github.com/ViritasOrg/claude-agent-backend/blob/main/docs/org-rules-history.md.
 
@@ -72,6 +72,7 @@ Identical in every repo's `CLAUDE.md` under `ViritasOrg`; the rest of each file 
 
 ### Every repo lives under `ViritasOrg`
 - Write and link `ViritasOrg/<repo>` and `https://viritasorg.github.io/<repo>/`, never `henrikschaub/<repo>` (GitHub redirects GETs, so the old name survives unnoticed). A session whose scope, remote or prompt shows the old name: do the work and tell Henrik which setting carries it. `henrikschaub` is still his personal GitHub user.
+- **Everything lives in GitHub** (Henrik, 2026-12-18: "everything needs to be in github, either its own repo OOR in misc"): every script, tool, config, app or doc a session makes or changes is committed and pushed to GitHub in that session, in the repo it belongs to (a customer's own repo counts, such as `velaLab772/Vela-Website`) or in `ViritasOrg/misc` when it has none. Never a file that exists only on the Mac (a local edit, a script in `~/ClaudeCode`, a symlink's target outside a repo, a stash), never a commit or branch left unpushed. A session that finds one pushes it on a branch and opens a PR. Before ending, it checks `git status` and unpushed branches in every clone it touched.
 
 ### Credentials are replaced, never just deleted
 - A credential that must go is replaced in one step: new value, set where the server and the caller read it, verified with a real call. Never advise deleting, revoking or unsetting a credential, env var, secret, file, branch or data store before grepping for what reads it. An env-var reference in a file is not a leak; only a literal secret value is, and then name the file and line.
