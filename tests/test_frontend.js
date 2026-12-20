@@ -8208,6 +8208,24 @@ check('…regular, wide, diamond and archer push-ups keep 64%',
     G.localStorage.setItem(G.SET_TIMES_KEY, '{"day":"2","t":{"0_0":"16:02"}}'); G._afterLogSaved({ id: 5 }, '7');
     check('…a History edit save keeps the times of the workout in progress', G.localStorage.getItem(G.SET_TIMES_KEY) != null);
     G.localStorage.removeItem(G.SET_TIMES_KEY); G.localStorage.removeItem('wkt-draft');
+    // Henrik, 2026-12-19: "Make timestamps while filling in Log a setting one can turn off in Settings"
+    {
+      const _doc = G.document, _push = G.pushSettingsToAgent, pushed = [], cls = new Set();
+      G.pushSettingsToAgent = kv => pushed.push(kv);
+      G.document = Object.assign({}, _doc, { body: { classList: { toggle: (c, on) => { if (on) cls.add(c); else cls.delete(c); } } } });
+      G.localStorage.removeItem('wkt-set-times-on');
+      check('set time setting: on by default', G._setTimesOn() === true && /id="s-set-times-on" checked/.test(G._logSettingsHtml()) && /Set times in Log/.test(G._logSettingsHtml()) && G._logSettingsHtml().includes("sSecHdr") === false && /toggleSSec\('log'\)/.test(G._logSettingsHtml()));
+      G.setSetTimesOn(false);
+      check('set time setting: turning it off saves it, syncs it to the account and hides the column', G._setTimesOn() === false && pushed.some(p => p['wkt-set-times-on'] === false) && cls.has('no-set-times') && /id="s-set-times-on"(?! checked)/.test(G._logSettingsHtml()));
+      const r3 = mkRow(); r3.inp.value = '6';
+      G._stampSetTime(r3.inp, new Date(2026, 11, 19, 10, 0));
+      check('set time setting: off, entering reps stamps no time', r3.t.textContent === '');
+      G.setSetTimesOn(true); G._stampSetTime(r3.inp, new Date(2026, 11, 19, 10, 1));
+      check('set time setting: back on, the column shows and the next set is stamped', !cls.has('no-set-times') && r3.t.textContent === '10:01' && pushed.some(p => p['wkt-set-times-on'] === true));
+      G.document = _doc; G.pushSettingsToAgent = _push; G.localStorage.removeItem('wkt-set-times-on');
+    }
+    check('set time setting: off drops the column from the grid (kg and no-load rows) and hides the cell', /body\.no-set-times \.set-row\{grid-template-columns:30px 1fr 1fr;\}/.test(html) && /body\.no-set-times \.ex-card\[data-load="none"\] \.set-row\{grid-template-columns:30px 1fr;\}/.test(html) && /body\.no-set-times \.set-time\{display:none;\}/.test(html));
+    check('set time setting: the Log section sits in Settings, is built at start and follows the account', html.includes('<div id="s-log-card"></div>') && html.includes('buildAppearanceCard();buildLogSettingsCard();_applySetTimesOn();') && /if\(s\['wkt-set-times-on'\]!==undefined\)\{setData\('wkt-set-times-on',s\['wkt-set-times-on'\]!==false\);_applySetTimesOn\(\);buildLogSettingsCard\(\);\}/.test(html));
     check('set time: never sent to the backend (not in saveLog or the draft)', !String(G.saveLog).includes('set-time') && !String(G.saveDraft).includes('set-time') && !String(G.saveLog).includes('data-set-time') && !String(G.saveDraft).includes('data-set-time'));
   }
   check('reps boxes are 16px so iOS does not zoom when you tap one', /input\.set-in\{[^}]*font-size:16px/.test(html));
@@ -10394,7 +10412,7 @@ console.log('\n── Onboarding tour ──────────────
   const _setTop = html.slice(html.indexOf('id="page-settings"'));
   const _firstSec = _setTop.search(/<div class="s-sec-hdr"|<div id="(?:fl-|ps-|s-(?!deploy-card))/);
   check('Settings opens with the App card (version), then the "Watch the intro again" button, before the other sections',
-    /id="page-settings"[^>]*>\s*<div[^>]*>\s*<div class="s-sec-hdr open"[^>]*>App<\/div>\s*<div class="s-sec-body" id="s-sec-app">[\s\S]*?id="s-version"/.test(html) &&
+    /id="page-settings"[^>]*>\s*<div class="s-tabstrip"[^>]*>(?:<button[^>]*>[A-Za-z]+<\/button>)+<\/div>\s*<div class="s-group" data-s-group="general">\s*<div[^>]*>\s*<div class="s-sec-hdr open"[^>]*>App<\/div>\s*<div class="s-sec-body" id="s-sec-app">[\s\S]*?id="s-version"/.test(html) &&
     /^[^]*?<\/div>\s*<\/div>\s*<\/div>\s*<div id="s-deploy-card"><\/div>\s*<button id="tour-replay-btn" onclick="openTour\(\)"[^>]*>[^<]*<span[^>]*>▶<\/span>Watch the intro again<\/button>/.test(_setTop) &&
     _setTop.indexOf('tour-replay-btn') < _firstSec);
   // Henrik, 2026-11-05: "move push to prod to spot 2 in Settings in both apps".
@@ -10405,6 +10423,34 @@ console.log('\n── Onboarding tour ──────────────
   check('Settings: an empty card slot takes no gap, and no card adds its own top margin',
     /#page-settings>div:empty\{display:none;\}/.test(html) &&
     !/overflow:hidden;margin-top:14px[^']*'\s*\+\s*sSecHdr\('(?:tabs|cache|stagecopy)'/.test(html));
+  // Henrik, 2026-12-19: "Sort all settings into each tab under settings, also move the Show Tab setting into these sub menus" (picked a tab strip at the top).
+  {
+    const strip = html.match(/<div class="s-tabstrip"[^>]*>([\s\S]*?)<\/div>/);
+    const chips = strip ? [...strip[1].matchAll(/data-s-tab="([a-z]+)"[^>]*>([A-Za-z]+)</g)].map(m => m[1] + ':' + m[2]) : [];
+    check('settings tabs: a strip of Today, Plan, Log, Macros, More, General, General picked', chips.join(',') === 'today:Today,plan:Plan,log:Log,macros:Macros,more:More,general:General' && /class="s-tabchip on" data-s-tab="general" aria-selected="true"/.test(html));
+    const grp = g => { const m = html.match(new RegExp('<div class="s-group" data-s-group="' + g + '"[^>]*>([\\s\\S]*?)\\n    </div>\\n    <div class="s-group"|<div class="s-group" data-s-group="' + g + '"[^>]*>([\\s\\S]*?)\\n    </div>\\n  </div>')); return m ? (m[1] || m[2]) : ''; };
+    const has = (g, ids) => ids.every(id => grp(g).includes(id));
+    check('settings tabs: Today holds its Show switch', has('today', ['id="s-tabs-today"']));
+    check('settings tabs: Plan holds its Show switches', has('plan', ['id="s-tabs-plan"']));
+    check('settings tabs: Log holds its Show switch, Set times and Polestar', has('log', ['id="s-tabs-log"', 'id="s-log-card"', 'id="ps-card"']));
+    check('settings tabs: Macros holds its Show switches and food import', has('macros', ['id="s-tabs-macros"', 'id="fl-import-card"']));
+    check('settings tabs: More holds its Show switches and the Profile card', has('more', ['id="s-tabs-more"', 'id="s-profile-card"']));
+    check('settings tabs: General holds App, Deploy, intro, Backend, AI key, Appearance, Units, cache, staging data, Data, Vol debug and Account', has('general', ['id="s-sec-app"', 'id="s-deploy-card"', 'tour-replay-btn', 'id="s-sec-backend"', 'id="fl-key-card"', 'id="s-appearance-card"', 'id="s-sec-units"', 'id="s-cache-card"', 'id="s-stagecopy-card"', 'id="s-sec-data"', 'id="s-vol-debug-card"', 'id="s-sec-account"']));
+    check('settings tabs: the one Tabs card is gone', !html.includes('id="s-tabs-card"'));
+    check('settings tabs: every tab\'s Show switch lands in exactly one group', Object.keys(G.PAGE_LABELS).every(id => ['today', 'plan', 'log', 'macros', 'more'].filter(g => G._tabVisGroupHtml(g).includes("toggleTabVis('" + id + "')")).length === 1));
+    check('settings tabs: Plan shows Plan, Gym and Home equipment; Macros shows Macros and Food Edit', /Show Plan[\s\S]*Show Gym[\s\S]*Show Home equipment/.test(G._tabVisGroupHtml('plan')) && /Show Macros[\s\S]*Show Food Edit/.test(G._tabVisGroupHtml('macros')) && !/Show Gym/.test(G._tabVisGroupHtml('today')));
+    const els = {}; const mk = (attr, v) => { const o = { hidden: false, attrs: { [attr]: v }, _c: new Set(), getAttribute: k => o.attrs[k], setAttribute: (k, x) => { o.attrs[k] = x; }, classList: { toggle: (c, on) => { if (on) o._c.add(c); else o._c.delete(c); } } }; return o; };
+    const groups = ['general', 'today', 'plan', 'log', 'macros', 'more'].map(g => mk('data-s-group', g));
+    const tabs = ['today', 'plan', 'log', 'macros', 'more', 'general'].map(g => mk('data-s-tab', g));
+    const _doc = G.document;
+    G.document = Object.assign({}, _doc, { getElementById: id => id === 'page-settings' ? { querySelectorAll: q => q === '[data-s-group]' ? groups : q === '[data-s-tab]' ? tabs : [] } : (_doc.getElementById ? _doc.getElementById(id) : null) });
+    G.setSettingsTab('log');
+    check('settings tabs: picking Log shows only the Log group and marks its chip, in place', groups.filter(g => !g.hidden).map(g => g.attrs['data-s-group']).join() === 'log' && tabs.filter(t => t._c.has('on')).map(t => t.attrs['data-s-tab']).join() === 'log' && tabs[2].attrs['aria-selected'] === 'true' && !String(G.setSettingsTab).includes('scrollTo'));
+    G.setSettingsTab('bogus');
+    check('settings tabs: an unknown tab changes nothing', groups.filter(g => !g.hidden).map(g => g.attrs['data-s-group']).join() === 'log');
+    G.setSettingsTab('general'); G.document = _doc;
+    check('settings tabs: chips are 15px text (readable rule)', /\.s-tabchip\{[^}]*font-size:15px/.test(html));
+  }
   const ov = trk('onboarding-overlay'); ov.classList.add('hidden');
   const dots = trk('ob-dots'), backB = trk('ob-back'), nextB = trk('ob-next');
   sandbox.localStorage._s['wkt-profile'] = JSON.stringify({ onboarded: true, gender: 'female', weight: 60 });
@@ -11699,3 +11745,46 @@ Promise.resolve(globalThis.__aiCannot).then(() => {
     /#exp-empty\.hidden,#exp-charts\.hidden\{display:none !important;\}/.test(html));
   if (failed > 0) process.exitCode = 1;
 })().catch(e => { check('progress charts: async checks ran', false, String(e && e.stack || e)); process.exitCode = 1; });
+
+// ── Stage History after Copy to Stage (2026-12-20): the log sync redraws History in place, and
+// the app syncs again when it comes back from the background, not only at a cold start.
+(async () => {
+  const keep = { fetch: sandbox.fetch, rh: vm.runInContext('renderHistory', sandbox), rp: vm.runInContext('renderProgress', sandbox), page: vm.runInContext('_currentPage', sandbox), logs: vm.runInContext('logs', sandbox) };
+  sandbox.__rsCalls = { h: 0, p: 0 };
+  vm.runInContext("renderHistory=function(){__rsCalls.h++;};renderProgress=function(){__rsCalls.p++;};_currentPage='history';", sandbox);
+  const remote = [{ id: 9001, date: '2026-12-19', name: 'Day 3 Push', exercises: [] }];
+  sandbox.fetch = async () => ({ ok: true, status: 200, json: async () => remote });
+  let p;
+  try { p = vm.runInContext('syncWorkoutLogsFromAgent()', sandbox); } finally { sandbox.fetch = keep.fetch; }
+  await p;
+  check('log sync: History on screen is redrawn with what the backend sent', sandbox.__rsCalls.h === 1 && vm.runInContext('logs.some(function(l){return l.id===9001;})', sandbox));
+  vm.runInContext("_currentPage='today';", sandbox);
+  sandbox.fetch = async () => ({ ok: true, status: 200, json: async () => remote });
+  try { p = vm.runInContext('syncWorkoutLogsFromAgent()', sandbox); } finally { sandbox.fetch = keep.fetch; }
+  await p;
+  check('log sync: another page is left alone', sandbox.__rsCalls.h === 1 && sandbox.__rsCalls.p === 0);
+
+  // Resume: the sync functions are swapped for counters so nothing is fetched.
+  const names = ['syncWeightsFromAgent', 'syncWorkoutLogsFromAgent', 'syncProgramsFromAgent', 'syncSettingsFromAgent', 'syncBodyCompFromAgent', 'syncFeaturesFromAgent', 'syncWorkoutDraftFromAgent'];
+  const saved = {}; sandbox.__rsSync = {};
+  names.forEach(n => { saved[n] = vm.runInContext(n, sandbox); vm.runInContext(n + '=function(){__rsSync.' + n + '=(__rsSync.' + n + '||0)+1;};', sandbox); });
+  const doc = sandbox.document, prevVis = doc.visibilityState;
+  vm.runInContext('_lastResumeSync=0;', sandbox);
+  doc.visibilityState = 'hidden';
+  const hiddenRan = vm.runInContext('_onAppResume()', sandbox);
+  doc.visibilityState = 'visible';
+  doc.body.classList.add('login-locked');
+  const lockedRan = vm.runInContext('_onAppResume()', sandbox);
+  doc.body.classList.remove('login-locked');
+  const ran = vm.runInContext('_onAppResume()', sandbox);
+  const again = vm.runInContext('_onAppResume()', sandbox);
+  check('resume: coming back to the app fetches every synced type again', ran === true && names.every(n => sandbox.__rsSync[n] === 1), JSON.stringify(sandbox.__rsSync));
+  check('resume: not while hidden, not while signed out, not twice within 30 s', hiddenRan === false && lockedRan === false && again === false);
+  vm.runInContext('_lastResumeSync=Date.now()-31000;', sandbox);
+  check('resume: after 30 s it syncs again', vm.runInContext('_onAppResume()', sandbox) === true && sandbox.__rsSync.syncWorkoutLogsFromAgent === 2);
+  doc.visibilityState = prevVis;
+  names.forEach(n => { sandbox['__rsF'] = saved[n]; vm.runInContext(n + '=__rsF;', sandbox); });
+  sandbox.__rsRh = keep.rh; sandbox.__rsRp = keep.rp; sandbox.__rsL = keep.logs; sandbox.__rsPg = keep.page;
+  vm.runInContext('renderHistory=__rsRh;renderProgress=__rsRp;logs=__rsL;_currentPage=__rsPg;', sandbox);
+  if (failed > 0) process.exitCode = 1;
+})().catch(e => { check('resume sync: async checks ran', false, String(e && e.stack || e)); process.exitCode = 1; });
