@@ -1087,23 +1087,38 @@ console.log('\n── Key functions ──────────────�
   G.alert = sv.alert; G.savePrograms = sv.save; G.closeModal = sv.cm;
 })();
 
-// Henrik, 2026-12-15: "Edit program needs to be able to rearrange days in the program", then "Handle to drag".
+// Henrik, 2026-12-15: "Edit program needs to be able to rearrange days in the program"; 2026-12-20: arrows to move a
+// day up and down instead of the drag handle.
 (function(){
-  console.log('\n── Edit program: drag a day to a new place ───────');
-  const h = G._progDayHandleHtml(1, 3);
-  check('each day has a ≡ drag handle that starts the drag for that day', /≡/.test(h) && /_progDragStart\(event,1\)/.test(h) && /touch-action:none/.test(h), h);
-  check('…the handle is big enough to grab (not under 15px)', /font-size:(\d+)px/.test(h) && +h.match(/font-size:(\d+)px/)[1] >= 15);
-  check('…a one-day program has no handle', G._progDayHandleHtml(0, 1) === '');
-  check('…and the editor puts it on every day', String(G._renderProgOverlay).includes('_progDayHandleHtml(di,buf.days.length)'));
+  console.log('\n── Edit program: ▲/▼ move a day ───────');
+  const mid = G._progDayHandleHtml(1, 3), first = G._progDayHandleHtml(0, 3), last = G._progDayHandleHtml(2, 3);
+  check('a middle day has ▲ and ▼ that move that day', /_progShiftDay\(1,-1\)/.test(mid) && /▲/.test(mid) && /_progShiftDay\(1,1\)/.test(mid) && /▼/.test(mid), mid);
+  check('…the first day has no ▲, the last no ▼', !/_progShiftDay\(0,-1\)/.test(first) && /_progShiftDay\(0,1\)/.test(first) && /_progShiftDay\(2,-1\)/.test(last) && !/_progShiftDay\(2,1\)/.test(last));
+  check('…the arrows are not under 15px', (mid.match(/font-size:(\d+)px/g) || []).every(m => +m.match(/\d+/)[0] >= 15));
+  check('…a one-day program has no arrows', G._progDayHandleHtml(0, 1) === '');
+  check('…the drag handle is gone', !/≡|_progDragStart/.test(mid) && typeof G._progDragStart === 'undefined');
+  check('…and the editor puts them on every day', String(G._renderProgOverlay).includes('_progDayHandleHtml(di,buf.days.length)'));
   const days = () => [{ name: 'Day 1 — Legs', exercises: [{ name: 'Squat' }] }, { name: 'Day 2 — Pull', exercises: [] }, { name: 'Day 3 — Push', exercises: [] }, { name: 'Arms', exercises: [] }];
   const a = G._progMoveDay(days(), 2, 0);
-  check('dragging Day 3 to the top makes it Day 1 and the others follow, renumbered', a.map(d => d.name).join('|') === 'Day 1 — Push|Day 2 — Legs|Day 3 — Pull|Arms', a.map(d => d.name).join('|'));
+  check('moving Day 3 to the top makes it Day 1 and the others follow, renumbered', a.map(d => d.name).join('|') === 'Day 1 — Push|Day 2 — Legs|Day 3 — Pull|Arms', a.map(d => d.name).join('|'));
   const b = G._progMoveDay(days(), 0, 3);
-  check('dragging Day 1 to the bottom keeps its exercises and a name without a Day prefix is left as it is', b.map(d => d.name).join('|') === 'Day 1 — Pull|Day 2 — Push|Arms|Day 4 — Legs' && b[3].exercises[0].name === 'Squat', b.map(d => d.name).join('|'));
-  check('dropping a day where it was changes nothing', G._progMoveDay(days(), 1, 1).map(d => d.name).join('|') === 'Day 1 — Legs|Day 2 — Pull|Day 3 — Push|Arms');
-  check('the drop place is how many other days sit above the pointer',
-    G._progDropIndex([100, null, 300, 400], 50) === 0 && G._progDropIndex([100, null, 300, 400], 350) === 2 && G._progDropIndex([100, null, 300, 400], 999) === 3);
-  check('a drop keeps the editor where it was scrolled', /var st=d\.body\.scrollTop;[\s\S]*_renderProgOverlay\(\);d\.body\.scrollTop=st/.test(String(G._progDragEnd)));
+  check('moving Day 1 to the bottom keeps its exercises and a name without a Day prefix is left as it is', b.map(d => d.name).join('|') === 'Day 1 — Pull|Day 2 — Push|Arms|Day 4 — Legs' && b[3].exercises[0].name === 'Squat', b.map(d => d.name).join('|'));
+  // _progShiftDay on the real editor buffer, with the render stubbed.
+  const keepR = vm.runInContext('_renderProgOverlay', sandbox), keepB = vm.runInContext('typeof _progEditBuf==="undefined"?undefined:_progEditBuf', sandbox);
+  sandbox.__shDays = days(); sandbox.__shR = 0;
+  vm.runInContext('_renderProgOverlay=function(){__shR++;};_progEditBuf={name:"P",days:__shDays};', sandbox);
+  vm.runInContext('_progShiftDay(1,-1)', sandbox);
+  const up = vm.runInContext('_progEditBuf.days.map(function(d){return d.name;}).join("|")', sandbox), rUp = sandbox.__shR;
+  vm.runInContext('_progShiftDay(0,-1);_progShiftDay(3,1)', sandbox);
+  const edge = vm.runInContext('_progEditBuf.days.map(function(d){return d.name;}).join("|")', sandbox), rEdge = sandbox.__shR;
+  vm.runInContext('_progShiftDay(2,1)', sandbox);
+  const down = vm.runInContext('_progEditBuf.days.map(function(d){return d.name;}).join("|")', sandbox);
+  check('▲ on Day 2 swaps it with Day 1 and redraws the editor', up === 'Day 1 — Pull|Day 2 — Legs|Day 3 — Push|Arms' && rUp === 1, up);
+  check('…▲ on the first day and ▼ on the last do nothing', edge === up && rEdge === 1, edge);
+  check('▼ on Day 3 swaps it with the day below', down === 'Day 1 — Pull|Day 2 — Legs|Arms|Day 4 — Push' && sandbox.__shR === 2, down);
+  check('a move keeps the editor where it was scrolled', /var st=body\?body\.scrollTop:0;[\s\S]*_renderProgOverlay\(\);if\(body\)body\.scrollTop=st/.test(String(G._progShiftDay)));
+  sandbox.__shK = keepR; sandbox.__shB = keepB;
+  vm.runInContext('_renderProgOverlay=__shK;_progEditBuf=__shB;', sandbox);
 })();
 
 // Henrik, 2026-12-15: "if I edit a program I want to either write a name or have AI make a fun one", "button beside the name, real AI".
