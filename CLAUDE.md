@@ -1,7 +1,7 @@
 # Workout App — Claude Instructions
 
-<!-- BEGIN ORG-WIDE RULES v33. Canonical copy: ViritasOrg/claude-agent-backend docs/org-rules.md. Edit it there; the Sync org rules workflow opens the PRs that copy this block into every other ViritasOrg repo, and the daily drift check reports any copy that differs. -->
-## Org-wide rules: every ViritasOrg repo (canonical v33, 2026-12-18)
+<!-- BEGIN ORG-WIDE RULES v34. Canonical copy: ViritasOrg/claude-agent-backend docs/org-rules.md. Edit it there; the Sync org rules workflow opens the PRs that copy this block into every other ViritasOrg repo, and the daily drift check reports any copy that differs. -->
+## Org-wide rules: every ViritasOrg repo (canonical v34, 2026-12-22)
 
 Identical in every repo's `CLAUDE.md` under `ViritasOrg`; the rest of each file adds repo-specific rules. If one seems to contradict this block, say so to Henrik instead of picking one. They bind every session, whatever started it (Claude Code, claude.ai, a Project, a scheduled task, an agent). The quote and incident behind each rule: https://github.com/ViritasOrg/claude-agent-backend/blob/main/docs/org-rules-history.md.
 
@@ -50,6 +50,7 @@ Identical in every repo's `CLAUDE.md` under `ViritasOrg`; the rest of each file 
 - Files he is meant to look at or listen to go to `~/Downloads/<what>/<what was tested> <date time>`, one new folder per run; never a hidden app folder, one generic folder or an overwrite.
 - If he has to say a thing twice, the first reply failed: fix it in that reply and add the rule.
 - **Only fix what was asked**: one PR = one requested change; appearance, layout and unrelated logic untouched; an improvement is mentioned, never made. **Do not ask permission for the fix itself** (2026-08-20): what caused, hid or misreported the bug is part of it. **Build the MVP, suggest the rest** (2026-09-03): the smallest version that does what was asked; a setting, extra panel, second way or unasked case ships as one sentence, not code.
+- **Never draw your own conclusions about something Henrik didn't ask about** (Henrik, 2026-12-22: "never do what you did here, draw your own conclusions about something I didnt ask you to do. You wasted both our time for no reason at all"): do what he asked and report that. Never question, assess or speculate about his content, files, products, suppliers or reasons, and never make him explain them, when the request wasn't about that.
 - **A requested feature is done only when it works end to end** (Henrik, 2026-11-11, https://github.com/ViritasOrg/flyt/issues/1402): every piece it needs is built in the same piece of work and the whole flow has run end to end outside production before it is reported; never report it done, or stop, with its prerequisites left as follow-up issues; only the go for production stays his.
 - **Deliver the outcome, now, for everything it covers** (Henrik, 2026-11-19: "I need all SPotify shows prioritised, it requires you to do whatever is needed to get them out on Spotify before you do anything else, ANYTHING!!!", then "update rules in all repo's to not be this daft next time!"): a request for something to happen is done for the items that already exist as well as the next ones, by whatever it takes (start the work, run it again, the quickest path first); a change that only acts on the next event is never the whole answer, and the reply says when the outcome shows, checked live.
 - **"My fix made it redundant" is not permission to remove it** (2026-06-25): only code named in the request is removed; say so and ask.
