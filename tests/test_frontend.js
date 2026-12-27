@@ -6167,8 +6167,11 @@ console.log('\n── Shoulders injury → Incline DB Press ──────�
   check('any incline press variant goes to dumbbells',
     ['Incline Barbell Press', 'Smith Incline Press', 'Incline DB Bench Press']
       .every(n => sh.suggest(n) === 'Incline DB Press'));
-  check('nothing is substituted to the old orphan name',
-    !/Incline Machine Press/.test(rawScript));
+  // Incline Machine Press is in the catalogue since 2026-12-27, so the rule now catches it too.
+  check('nothing is substituted to the incline machine',
+    ['Incline Bench Press', 'Bench Press', 'Overhead Press', 'Incline Machine Press'].every(n => sh.suggest(n) !== 'Incline Machine Press'));
+  check('the incline machine itself is swapped to Incline DB Press for a shoulder injury',
+    sh.detect('Incline Machine Press') && sh.suggest('Incline Machine Press') === 'Incline DB Press');
 
   // The safe target must never be treated as the aggravating movement
   check('Incline DB Press is not detected as a shoulder aggravator',
@@ -6305,6 +6308,59 @@ console.log('\n── Swap → save the substitution to the program ────
       off.includes('savePrograms()') && !off.includes('setData('));
   }
 
+  // "Make permanent in program" switch in the swap menu (Henrik, 2026-12-27: "In the swap exercise menu from the
+  // Log page add a button to make the swap permanent in the active program"; he picked a switch under the search).
+  {
+    check('the switch is not drawn when the swap has no program exercise behind it', G._exPickPermHtml(null) === '');
+    const h = G._exPickPermHtml({ label: 'Day 1 — Push: Overhead Press → your pick', on: false });
+    check('the switch says what it does and names the day and the exercise it replaces',
+      /Make permanent in program/.test(h) && /Day 1 — Push: Overhead Press/.test(h) && /type="checkbox"/.test(h) && !/exPickPermOn" checked/.test(h));
+    check('…and its text is readable (no grey, nothing under 15px)', !/font-size:1[0-4]px/.test(h) && !/var\(--muted\)|var\(--text2\)/.test(h));
+    check('the label is escaped', !G._exPickPermHtml({ label: '<b>x</b>' }).includes('<b>'));
+
+    G._programs = mkProgram(); G._activeProgramIndex = 0; useDay(1); prompts = [];
+    const info = G._swapPermInfo(mkCard(1));
+    check('a Log card from the program gets the switch, naming its day and exercise', !!info && info.label === 'Day 1 — Push: Overhead Press \u2192 your pick', info && info.label);
+    check('a card added mid-session gets no switch', G._swapPermInfo(mkCard(0, true)) === null);
+
+    const _om = G.openModal, _cm = G.closeModal; G.openModal = () => {}; G.closeModal = () => {};
+    let got = null; _idStore['exPickPerm'] = { innerHTML: '' };
+    G._openExPicker([{ label: '', names: ['Landmine Press'] }], '', (n, perm) => { got = [n, perm]; }, info);
+    check('the switch is drawn in the menu and starts off every time', /Make permanent in program/.test(_idStore['exPickPerm'].innerHTML) && G._exPick.perm.on === false);
+    G._exPickSetPerm(true); G._exPickChoose('Landmine Press');
+    check('with the switch on, the pick is handed over as permanent', JSON.stringify(got) === JSON.stringify(['Landmine Press', true]));
+    G._openExPicker([{ label: '', names: ['Landmine Press'] }], '', (n, perm) => { got = [n, perm]; });
+    check('a menu opened without a program exercise has no switch', _idStore['exPickPerm'].innerHTML === '');
+    G._exPickChoose('Landmine Press');
+    check('…and its pick is never permanent', JSON.stringify(got) === JSON.stringify(['Landmine Press', false]));
+
+    // End to end through swapExercise: switch on → the program changes with no pop-up; switch off → the old pop-up.
+    const fns = ['_cardHasCompletedSets', '_swapResetWeights', '_refreshCardGearBtns', '_prefillKgFromHistory', '_trimEmptySets', '_addSwapCardAfter', 'scheduleDraft'];
+    const keep = {}; fns.forEach(f => { keep[f] = G[f]; });
+    let completed = false, added = 0;
+    G._cardHasCompletedSets = () => completed; G._swapResetWeights = () => {}; G._refreshCardGearBtns = () => {}; G._prefillKgFromHistory = () => {};
+    G._trimEmptySets = () => 2; G._addSwapCardAfter = () => { added++; }; G.scheduleDraft = () => {};
+    const mkLogCard = (i) => { const nameEl = { textContent: 'Overhead Press' }; const card = { dataset: { exIdx: String(i) }, querySelector: s => s === '[data-ex-name]' ? nameEl : null }; return { card, nameEl, btn: { closest: () => card } }; };
+
+    G._programs = mkProgram(); useDay(1); prompts = [];
+    let lc = mkLogCard(1); G.swapExercise(lc.btn); G._exPickSetPerm(true); G._exPickChoose('Landmine Press');
+    check('switch on: the active program day gets the new exercise', G._programs[0].days[0].exercises[1].name === 'Landmine Press');
+    check('…with no "Save this swap" pop-up', prompts.length === 0, prompts.join(' | '));
+    check('…and today\'s card is swapped too', lc.nameEl.textContent === 'Landmine Press');
+    const st = JSON.parse(G.localStorage.getItem('workout_programs') || '{}');
+    check('…and the change is saved, not just held in memory', st.programs[0].days[0].exercises[1].name === 'Landmine Press');
+
+    G._programs = mkProgram(); useDay(1); prompts = []; completed = true; added = 0;
+    lc = mkLogCard(1); G.swapExercise(lc.btn); G._exPickSetPerm(true); G._exPickChoose('Arnold Press');
+    check('switch on with sets already logged: the program still changes, and the new exercise gets its own card', G._programs[0].days[0].exercises[1].name === 'Arnold Press' && added === 1 && prompts.length === 0);
+
+    G._programs = mkProgram(); useDay(1); prompts = []; completed = false;
+    lc = mkLogCard(1); G.swapExercise(lc.btn); G._exPickChoose('Landmine Press');
+    check('switch off: the old "Save this swap to your program?" pop-up still asks', prompts.length === 1 && /Save this swap/.test(prompts[0]));
+
+    fns.forEach(f => { G[f] = keep[f]; }); G.openModal = _om; G.closeModal = _cm; delete _idStore['exPickPerm'];
+  }
+
   G._programs = _savedProgs; G._activeProgramIndex = _savedIdx; G.confirm = _savedConfirm;
   if (_savedStore === null) G.localStorage.removeItem('workout_programs');
   else G.localStorage.setItem('workout_programs', _savedStore);
@@ -6430,8 +6486,10 @@ console.log('\n── Standard machine exercises ──────────�
     // 117 → 118 on 2026-11-16: Rear Delt Pullback (Henrik: "Add it with a stickman sketch as well as muscle dude images").
     // 118 → 119 on 2026-11-22: Bayesian Curl (Henrik: "Add Baisian curls in a 1/2 gear cable machine").
     // 119 → 120 on 2026-12-11: Cable Skull Crusher (Henrik: "Add Cable Skull Crusher to library, cable with 1/2 gear choice").
-    check('the catalogue holds every exercise it is meant to (120)',
-      opts.length === 120, String(opts.length));
+    // 120 → 121 on 2026-12-27: Brachialis Cable Curl (Henrik: "Bracialis cable curls missing in workout library").
+    // 121 → 122 on 2026-12-27: Incline Machine Press (Henrik: "what else is missing???"; it is in his logs).
+    check('the catalogue holds every exercise it is meant to (122)',
+      opts.length === 122, String(opts.length));
     check('no exercise is listed twice in the picker',
       new Set(opts).size === opts.length,
       opts.filter((n, i) => opts.indexOf(n) !== i).join(', '));
@@ -9153,13 +9211,42 @@ check('…regular, wide, diamond and archer push-ups keep 64%',
   check('…the arms start vertical and the hands come down toward the head while the elbows stay put', !!sk && sk.end.J.wR[1] < sk.start.J.wR[1] - 8 && Math.abs(sk.end.J.eR[0] - sk.start.J.eR[0]) < 3 && (sk.end.J.wR[0] - sk.start.J.wR[0]) * head > 0, sk ? sk.start.J.wR.slice(0, 2).map(Math.round) + ' → ' + sk.end.J.wR.slice(0, 2).map(Math.round) : '');
 }
 
+// ── Brachialis Cable Curl ───────────────────────────────────────────────────
+// Henrik, 2026-12-27: "Bracialis cable curls missing in workout library".
+{
+  console.log('\n── Brachialis Cable Curl ───────');
+  const n = 'Brachialis Cable Curl';
+  check('it is in the exercise picker, right after Bayesian Curl', G._exCatalogue().indexOf(n) === G._exCatalogue().indexOf('Bayesian Curl') + 1);
+  check('…and in the swap list under Arms', html.includes("'Cable Bicep Curl','Bayesian Curl','Brachialis Cable Curl','Band Curl'"));
+  check('it is a cable exercise, so the card offers ½ gear and 2× cable', G.isCableEx(n) && /\u00bd gear/.test(G._gearBtnsHtml(n, 1, 1, 1)) && /2\u00d7 cable/.test(G._gearBtnsHtml(n, 1, 1, 1)));
+  check('it counts as arm volume', G.getExGroup(n) === 'arms' && G.getExSplits(n).arms === 1);
+  check('the muscle pictures mark the biceps', JSON.stringify(G.exMuscles(n)) === JSON.stringify(['biceps']), JSON.stringify(G.exMuscles(n)));
+  check('it needs a cable machine', G._canDoAtHome(n, ['cable']) && !G._canDoAtHome(n, ['dumbbells', 'bench']));
+  const sk = G.SK[n] && G.SK[n]();
+  check('it has a stick-figure sketch with a cable, a cue for the rope and hammer grip, start and end poses', !!sk && /rope/i.test(sk.cue) && /palms facing each other/.test(sk.cue) && sk.start.eq.some(e => e.t === 'line') && sk.end.eq.some(e => e.t === 'line') && sk.end.J.wR[1] > sk.start.J.wR[1], sk ? JSON.stringify([sk.start.J.wR, sk.end.J.wR]) : 'no sketch');
+}
+
+// ── Incline Machine Press ───────────────────────────────────────────────────
+// Henrik, 2026-12-27: "what else is missing???" (logged as "Incline Machine Press", not in the library).
+{
+  console.log('\n── Incline Machine Press ───────');
+  const n = 'Incline Machine Press';
+  check('it is in the exercise picker, right after Chest Machine Press', G._exCatalogue().indexOf(n) === G._exCatalogue().indexOf('Chest Machine Press') + 1);
+  check('…and in the swap list under Chest', html.includes("'Chest':['Chest Machine Press','Incline Machine Press'"));
+  check('it counts as incline-press volume (chest, shoulders, arms)', G.getExGroup(n) === 'chest' && JSON.stringify(G.getExSplits(n)) === JSON.stringify({chest:0.55,shoulders:0.3,arms:0.15}));
+  check('the muscle pictures mark chest, front delts and triceps', JSON.stringify(G.exMuscles(n)) === JSON.stringify(['chest','frontdelts','triceps']));
+  check('it needs a machine, like Chest Machine Press (home: a machine; gym: the chest press)', G._exNeeds(n) === 'machine' && G._exNeeds('Chest Machine Press') === 'machine' && !G._canDoAtHome(n, ['dumbbells', 'bench']) && html.includes("put(['Chest Machine Press','Incline Machine Press'],[['chestpress']])"));
+  const sk = G.SK[n] && G.SK[n]();
+  check('it has a stick-figure sketch with a seated incline cue', !!sk && /incline/i.test(sk.cue) && !!sk.start && !!sk.end);
+}
+
 // ── Bayesian Curl ────────────────────────────────────────────────────────────
 // Henrik, 2026-11-22: "Add Baisian curls in a 1/2 gear cable machine".
 {
   console.log('\n── Bayesian Curl ───────');
   const n = 'Bayesian Curl';
   check('it is in the exercise picker, right after Cable Bicep Curl', G._exCatalogue().indexOf(n) === G._exCatalogue().indexOf('Cable Bicep Curl') + 1);
-  check('…and in the swap list under Arms', html.includes("'Cable Bicep Curl','Bayesian Curl','Band Curl'"));
+  check('…and in the swap list under Arms', html.includes("'Cable Bicep Curl','Bayesian Curl','Brachialis Cable Curl'"));
   check('it is a cable exercise, so the card offers ½ gear and 2× cable', G.isCableEx(n) && /\u00bd gear/.test(G._gearBtnsHtml(n, 1, 1, 1)) && /2\u00d7 cable/.test(G._gearBtnsHtml(n, 1, 1, 1)));
   check('…½ gear shows as switched on once it is set', G._gearBtnsHtml(n, 0.5, 1, 1).includes('data-gear="0.5"') && G._gearBtnsHtml(n, 0.5, 1, 1).includes(G._gearBtnStyle(true)));
   check('it counts as arm volume', G.getExGroup(n) === 'arms' && G.getExSplits(n).arms === 1);
