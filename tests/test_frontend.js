@@ -3675,7 +3675,8 @@ check('saveLog records started_at/ended_at/duration_min',
 check('duration_min spread into the saved log', /id:editId\|\|Date\.now\(\),\.\.\._timing\}/.test(rawScript));
 check('editing preserves original timing (no wipe)',
   /if\(editId\)\{var _origT=logs\.find/.test(rawScript));
-check('start time captured when first set logged', /if\(!_hasReps\)return;d\.updatedAt=Date\.now\(\);if\(!_logStartedAt\)_logStartedAt=new Date/.test(rawScript));
+// 2027-01-02: a started warm-up also keeps the draft (and may have started the clock already).
+check('start time captured when first set logged', /if\(!_hasReps&&!_warmupState\)return;if\(_warmupState\)d\.warmup=_warmupState;d\.updatedAt=Date\.now\(\);if\(!_logStartedAt\)_logStartedAt=new Date/.test(rawScript));
 check('duration shown in History list', /l\.duration_min!=null\?' · ⏱ '\+_fmtDur\(l\.duration_min\)/.test(rawScript));
 check('duration shown in session detail (tappable to edit, 2026-09-30)', /parts\.push\('<span onclick="editLogDuration\('\+log\.id\+'\)"[^']*'\+\(log\.duration_min!=null\?_fmtDur\(log\.duration_min\)/.test(rawScript));
 
@@ -9056,7 +9057,7 @@ check('…regular, wide, diamond and archer push-ups keep 64%',
   const _sd = _src2.slice(_src2.indexOf('function _logEditOpen(){'), _src2.indexOf('\n', _src2.indexOf('function _logEditOpen(){')));
   const _fn = _src2.slice(_src2.indexOf('function saveDraft(){'), _src2.indexOf('\n', _src2.indexOf('function saveDraft(){')));
   let editing = true; const wrote = [];
-  const D = vm.createContext({ setData: (k, v) => wrote.push(k), _draftNet: () => wrote.push('net'), _hurryPct: 100, _hurryMode: '', _deloadActive: false,
+  const D = vm.createContext({ setData: (k, v) => wrote.push(k), _draftNet: () => wrote.push('net'), _warmupState: '', _hurryPct: 100, _hurryMode: '', _deloadActive: false,
     unitLabel: () => 'kg', _oneOffFor: () => null, _logStartedAt: null, Date, Array, parseInt, parseFloat, String,
     document: { getElementById: id => id === 'page-log' ? { classList: { contains: () => editing } }
       : id === 'structured-log' ? { querySelectorAll: sel => /reps/.test(sel) ? [{ value: '12' }] : [] } : { value: id === 'log-day' ? '3' : '2026-12-15' } } });
@@ -9064,7 +9065,7 @@ check('…regular, wide, diamond and archer push-ups keep 64%',
   D.saveDraft();
   check('history edit: typing in or leaving a History edit saves no draft', wrote.length === 0 && D._logStartedAt === null, wrote.join());
   const _als = _src2.slice(_src2.indexOf('function _afterLogSaved('), _src2.indexOf('\n', _src2.indexOf('function _afterLogSaved(')));
-  const marked = []; const A = vm.createContext({ _markDraftSaved: id => marked.push(id), _logStartedAt: '2026-12-16T13:00:00.000Z' });
+  const marked = []; const A = vm.createContext({ _markDraftSaved: id => marked.push(id), _logStartedAt: '2026-12-16T13:00:00.000Z', _warmupState: '' });
   vm.runInContext(_als, A);
   A._afterLogSaved({ id: 1797345179155 }, 1797345179155);
   check('history edit: saving it leaves the workout in progress and its start time alone', marked.length === 0 && A._logStartedAt === '2026-12-16T13:00:00.000Z');
@@ -11890,3 +11891,82 @@ Promise.resolve(globalThis.__aiCannot).then(() => {
   vm.runInContext('renderHistory=__rsRh;renderProgress=__rsRp;logs=__rsL;_currentPage=__rsPg;', sandbox);
   if (failed > 0) process.exitCode = 1;
 })().catch(e => { check('resume sync: async checks ran', false, String(e && e.stack || e)); process.exitCode = 1; });
+
+// ── Warm-up: first "exercise" of every program, Start / Stop ─────────────────
+// Henrik, 2027-01-02: "Add a generic warm-up "exercise" default as first exercise in all programs (existing and newly
+// created) add a button to remove warm-ups under Plan>Edit. Start time count for exercise time in gym based on start if
+// warm up. Warm up has a single button "Start" with confirmation dialog "do you want to start todays program?" Then it
+// just relabels itself to "Stop" with a confirmation dialog." Stop ends the warm-up only (his answer).
+{
+  console.log('\n── Warm-up ───────');
+  check('every program has warm-ups unless they were removed: existing and new ones alike',
+    G._warmupOn({ name: 'Old', days: [] }) && G._warmupOn({}) && !G._warmupOn({ warmups: false }) && !G._warmupOn(null));
+  check('the button reads Start, then Stop, then Warm-up done',
+    G._warmupBtnLabel('') === 'Start' && G._warmupBtnLabel('started') === 'Stop' && G._warmupBtnLabel('done') === 'Warm-up done');
+  const c0 = G._warmupCardInner(''), c2 = G._warmupCardInner('done');
+  check('the card is named Warm-up and has one button that taps through warmupTap', /Warm-up/.test(c0) && (c0.match(/<button/g) || []).length === 1 && /onclick="warmupTap\(\)"/.test(c0) && />Start<\/button>/.test(c0));
+  check('…which is switched off once the warm-up is done', /disabled/.test(c2) && !/disabled/.test(c0));
+  check('…and its text is readable (nothing under 15px, no grey)', !/font-size:1[0-4]px/.test(c0 + c2) && !/var\(--muted\)/.test(c0 + c2));
+
+  // Start / Stop with the confirmations
+  const asks = []; let answer = false; let drafts = 0;
+  const _cf = G.confirm, _sd = G.saveDraft, _rw = G._renderWarmupCard;
+  G.confirm = q => { asks.push(q); return answer; }; G.saveDraft = () => { drafts++; }; G._renderWarmupCard = () => {};
+  vm.runInContext("_warmupState='';_logStartedAt=null;", sandbox);
+  const st = () => vm.runInContext('_warmupState', sandbox), clock = () => vm.runInContext('_logStartedAt', sandbox);
+  check('Start asks "Do you want to start today\'s program?" and Cancel changes nothing',
+    G.warmupTap() === false && asks[0] === "Do you want to start today's program?" && st() === '' && clock() === null && drafts === 0);
+  answer = true; const before = Date.now();
+  check('Start confirmed: the warm-up is running and the session clock starts now',
+    G.warmupTap() === true && st() === 'started' && Date.parse(clock()) >= before - 1000 && Date.parse(clock()) <= Date.now() + 1000 && drafts === 1);
+  const startedAt = clock(); answer = false; asks.length = 0;
+  check('Stop asks first, and Cancel keeps the warm-up running', G.warmupTap() === false && asks[0] === 'Do you want to stop the warm-up?' && st() === 'started');
+  answer = true;
+  check('Stop confirmed: the warm-up is done and the session clock keeps running from Start', G.warmupTap() === true && st() === 'done' && clock() === startedAt && drafts === 2);
+  asks.length = 0;
+  check('a done warm-up has nothing more to tap', G.warmupTap() === false && asks.length === 0);
+  vm.runInContext("_warmupState='';_logStartedAt='2027-01-02T08:00:00.000Z';", sandbox);
+  G.warmupTap();
+  check('Start never moves a clock that the first logged set already started', clock() === '2027-01-02T08:00:00.000Z' && st() === 'started');
+  G.confirm = _cf; G.saveDraft = _sd; G._renderWarmupCard = _rw;
+  vm.runInContext("_warmupState='';_logStartedAt=null;", sandbox);
+
+  // The draft keeps a started warm-up with no reps yet, so it survives a reload and reaches the other devices
+  const _src = fs.readFileSync(htmlPath, 'utf8');
+  const one = name => _src.slice(_src.indexOf('function ' + name + '('), _src.indexOf('\n', _src.indexOf('function ' + name + '(')));
+  const wrote = [];
+  const D = vm.createContext({ setData: (k, v) => wrote.push([k, v]), _draftNet: () => {}, _warmupState: 'started', _hurryPct: 100, _hurryMode: '', _deloadActive: false,
+    unitLabel: () => 'kg', _oneOffFor: () => null, _logStartedAt: '2027-01-02T09:00:00.000Z', _logEditOpen: () => false, Date, Array, parseInt, parseFloat, String,
+    document: { getElementById: id => id === 'structured-log' ? { querySelectorAll: () => [] } : { value: id === 'log-day' ? '2' : '2027-01-02' } } });
+  vm.runInContext(one('saveDraft'), D);
+  D.saveDraft();
+  const dr = wrote.length && wrote[0][1];
+  check('a started warm-up is saved as the workout in progress even before any rep', !!dr && dr.warmup === 'started' && dr.startedAt === '2027-01-02T09:00:00.000Z', JSON.stringify(dr));
+  wrote.length = 0; D._warmupState = ''; D.saveDraft();
+  check('…and without a warm-up or a rep nothing is saved, as before', wrote.length === 0);
+  check('a draft with a started or done warm-up is a workout in progress',
+    G._draftResumable({ warmup: 'started' }) && G._draftResumable({ warmup: 'done' }) && !G._draftResumable({ tmpl: {} }) && G._draftResumable({ tmpl: { a: { reps: ['8'] } } }));
+  const _gd = G.getData, _lg = G.logs;
+  G.getData = (k, d) => k === 'wkt-draft' ? { v: 2, day: '2', warmup: 'started', startedAt: '2027-01-02T09:00:00.000Z', tmpl: {} } : _gd(k, d); G.logs = [];
+  check('…so it counts as the workout in progress', !!G._activeDraft());
+  G.getData = _gd; G.logs = _lg;
+  check('restoring the draft brings the warm-up state back', /if\(d\.warmup==='started'\|\|d\.warmup==='done'\)_warmupState=d\.warmup;/.test(String(G.restoreDraft)) && /_draftResumable\(d\)/.test(String(G.restoreDraft)));
+  check('saving the workout or REMOVE resets the warm-up for the next session', /_warmupState='';/.test(String(G._afterLogSaved)) && /_warmupState='';/.test(String(G.removeLogDraft)));
+  check('the Log puts the warm-up card first, outside the exercise cards, when the program has warm-ups (not in a History edit)',
+    /if\(_warmupOn\(getActiveProgram\(\)\)&&!_logEditOpen\(\)\)\{var _wu=document\.createElement\('div'\);_wu\.id='warmup-card';_wu\.className='warmup-card';/.test(String(G.prefillLog)) &&
+    /container\.insertBefore\(_wu,container\.firstChild\)/.test(String(G.prefillLog)) && /_renderWarmupCard\(\);/.test(String(G.prefillLog)));
+
+  // Plan view and Plan › Edit
+  const prog = { name: 'P', days: [{ name: 'Day 1 — Push', exercises: [{ name: 'Bench Press', scheme: '3×8' }] }] };
+  check('the Plan view lists Warm-up first on every day', /Warm-up<\/div>[\s\S]*Bench Press/.test(G._progViewHtml(prog, false, 0)));
+  check('…and not once warm-ups are removed', !/Warm-up/.test(G._progViewHtml(Object.assign({}, prog, { warmups: false }), false, 0)));
+  check('Plan › Edit has a Remove warm-ups button', /Remove warm-ups/.test(G._progWarmupBtnHtml(prog)) && /onclick="_progToggleWarmups\(\)"/.test(G._progWarmupBtnHtml(prog)));
+  check('…which reads Add warm-ups back once they are removed', /Add warm-ups back/.test(G._progWarmupBtnHtml({ warmups: false })));
+  const _ro = G._renderProgOverlay; G._renderProgOverlay = () => {};
+  sandbox.__wuBuf = JSON.parse(JSON.stringify(prog)); vm.runInContext('_progEditBuf=__wuBuf;', sandbox);
+  G._progToggleWarmups();
+  check('tapping it takes the warm-up out of the program being edited', vm.runInContext('_progEditBuf.warmups', sandbox) === false);
+  G._progToggleWarmups();
+  check('…and tapping again puts it back', vm.runInContext('_progEditBuf.warmups', sandbox) === undefined && G._warmupOn(vm.runInContext('_progEditBuf', sandbox)));
+  vm.runInContext('_progEditBuf=null;', sandbox); G._renderProgOverlay = _ro;
+}
